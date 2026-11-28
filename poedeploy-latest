@@ -41,9 +41,10 @@ ensure_git_dependency() {
     # Validate Git in an isolated repository database, never refresh live DBs here.
     if ! (
         set -e
-        command -v pacman-conf >/dev/null
-        [[ -n "$(pacman-conf --repo-list)" ]]
-        temp=$(mktemp -d -t poedeploy-bootstrap-repos-XXXXXXXX)
+        command -v pacman-conf >/dev/null || exit 1
+        repos=$(pacman-conf --repo-list) || exit 1
+        [[ -n "$repos" ]] || exit 1
+        temp=$(mktemp -d -t poedeploy-bootstrap-repos-XXXXXXXX) || exit 1
         trap 'sudo rm -rf -- "$temp"' EXIT
         sudo pacman --dbpath "$temp" --logfile /dev/null -Sy --noconfirm || exit 1
         pacman --dbpath "$temp" -Si git >/dev/null || exit 1
