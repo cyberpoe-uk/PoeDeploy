@@ -15,6 +15,14 @@ review and change the plan before installation starts.
 [PoeDash](#poedash) · [Applications](#optional-applications) ·
 [Development and AI](#development-and-ai)
 
+## Debian-family development preview
+
+The `feature/debian-support` branch detects Arch, Debian, Kali and Ubuntu automatically. Its APT backend is experimental and currently installs selected base tools, Hyprland, Timeshift and zram packages only. ML4W, PoeDash and boot automation are not yet ported. Do not use the stable launcher on Debian-based systems until a validated release is published.
+
+Repository preflight checks run before the APT package transaction. Empty sources, unreachable repositories, missing downloadable candidates or unresolved dependencies stop the setup. On Arch, package-heavy stages check repositories using an isolated Pacman database, leaving the existing live database and upgrade workflow unchanged; local-only repair stages check on demand when they need packages.
+
+To report an unsupported distribution or repository error, open an [issue](https://github.com/cyberpoe-uk/PoeDeploy/issues) with the detected distribution, version and error output (redact secrets).
+
 ## Start PoeDeploy
 
 Use an installed Arch Linux system and run as your normal desktop user. PoeDeploy
