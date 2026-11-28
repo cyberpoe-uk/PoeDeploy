@@ -127,7 +127,8 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" 2>/dev/null && pwd || tr
 
 for poedeploy_component in \
     ui/logger.sh ui/progress.sh ui/keyboard.sh ui/dashboard.sh ui/navigation.sh \
-    installer/applications.sh installer/tailscale.sh installer/fingerprint.sh installer/matebook-audio.sh; do
+    installer/applications.sh installer/tailscale.sh installer/fingerprint.sh installer/matebook-audio.sh \
+    installer/distribution.sh installer/repositories.sh; do
     if [[ ! -r "$SCRIPT_DIR/$poedeploy_component" ]]; then
         printf '[ERROR] PoeDeploy component is missing: %s\n' "$poedeploy_component" >&2
         exit 1
@@ -4708,8 +4709,6 @@ main() {
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
     # Keep Arch preview available for existing CI and development workflows.
-    source "$SCRIPT_DIR/installer/distribution.sh"
-    source "$SCRIPT_DIR/installer/repositories.sh"
     if poedeploy_detect_os; then
         case "$POE_BACKEND" in
             apt)
