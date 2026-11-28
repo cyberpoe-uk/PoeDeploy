@@ -4629,6 +4629,27 @@ main() {
     if [[ "$RUN_MODE" == full ]]; then
         check_internet
     fi
+    # Check mirrors without refreshing the live Pacman sync database. Keep the
+    # existing full-upgrade and optional AUR workflows unchanged.
+    local -a repo_packages=(bash)
+    if [[ "${SELECTED_SETUP_MODULES[base]:-false}" == true ]]; then
+        repo_packages+=(git curl wget jq zip unzip less iproute2 iputils bind openssh
+            openbsd-netcat traceroute mtr tcpdump ethtool rsync nfs-utils cifs-utils
+            smbclient whois nano pciutils procps-ng psmisc xdg-utils)
+    fi
+    if [[ "${SELECTED_SETUP_MODULES[yay]:-false}" == true ]] && ! command -v yay >/dev/null; then
+        repo_packages+=(git base-devel)
+    fi
+    if [[ "${SELECTED_SETUP_MODULES[network]:-false}" == true ]] && ! pacman -Q networkmanager &>/dev/null; then
+        repo_packages+=(networkmanager)
+    fi
+    if [[ "${SELECTED_SETUP_MODULES[timeshift]:-false}" == true ]] && ! pacman -Q timeshift &>/dev/null; then
+        repo_packages+=(timeshift)
+    fi
+    if [[ "${SELECTED_SETUP_MODULES[plymouth]:-false}" == true ]] && ! pacman -Q plymouth &>/dev/null; then
+        repo_packages+=(plymouth)
+    fi
+    poedeploy_pacman_preflight "${repo_packages[@]}" || return 1
     pd_logger_init
     local -a selected_stage_names=()
     local module
@@ -4686,5 +4707,21 @@ main() {
 }
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
-    main "$@"
+    # Keep Arch preview available for existing CI and development workflows.
+    source "$SCRIPT_DIR/installer/distribution.sh"
+    source "$SCRIPT_DIR/installer/repositories.sh"
+    if poedeploy_detect_os; then
+        case "$POE_BACKEND" in
+            apt)
+                source "$SCRIPT_DIR/installer/debian.sh"
+                poedeploy_debian_main "$@"
+                ;;
+            pacman) main "$@" ;;
+        esac
+    elif [[ "${1:-}" == --preview ]]; then
+        preview_interface
+    else
+        poedeploy_support_message
+        exit 1
+    fi
 fi
