@@ -4650,7 +4650,18 @@ main() {
     if [[ "${SELECTED_SETUP_MODULES[plymouth]:-false}" == true ]] && ! pacman -Q plymouth &>/dev/null; then
         repo_packages+=(plymouth)
     fi
-    poedeploy_pacman_preflight "${repo_packages[@]}" || return 1
+    # Keep local-only repair and verification runs usable without a network.
+    # Package-heavy stages get a repository preflight before any work starts.
+    local repo_stage needs_repo_check=false
+    for repo_stage in update yay base gpu network plymouth timeshift ml4w sddm fingerprint applications tailscale matebook_audio; do
+        if [[ "${SELECTED_SETUP_MODULES[$repo_stage]:-false}" == true ]]; then
+            needs_repo_check=true
+            break
+        fi
+    done
+    if [[ "$needs_repo_check" == true ]]; then
+        poedeploy_pacman_preflight "${repo_packages[@]}" || return 1
+    fi
     pd_logger_init
     local -a selected_stage_names=()
     local module
