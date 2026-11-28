@@ -624,6 +624,9 @@ ensure_command_dependencies() {
     done
     if ((${#missing[@]} > 0)); then
         info "Installing missing dependencies for this section: ${missing[*]}"
+        if [[ "${POE_BACKEND:-}" == pacman && "${POE_REPO_PREFLIGHT_DONE:-false}" != true ]]; then
+            poedeploy_pacman_preflight "${missing[@]}" || return 1
+        fi
         wait_for_pacman_lock
         sudo pacman -S --needed --noconfirm "${missing[@]}"
     fi
@@ -4088,6 +4091,9 @@ setup_secure_boot() {
     if ! pacman -Q sbctl &>/dev/null; then
         info "Installing sbctl..."
 
+        if [[ "${POE_BACKEND:-}" == pacman && "${POE_REPO_PREFLIGHT_DONE:-false}" != true ]]; then
+            poedeploy_pacman_preflight sbctl || return 1
+        fi
         if ! sudo pacman -S --needed --noconfirm sbctl; then
             warning "sbctl could not be installed."
             SECURE_BOOT_ACTION="sbctl installation failed"
@@ -4661,6 +4667,7 @@ main() {
     done
     if [[ "$needs_repo_check" == true ]]; then
         poedeploy_pacman_preflight "${repo_packages[@]}" || return 1
+        POE_REPO_PREFLIGHT_DONE=true
     fi
     pd_logger_init
     local -a selected_stage_names=()
