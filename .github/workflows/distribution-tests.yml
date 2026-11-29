@@ -56,16 +56,15 @@ jobs:
           touch /etc/pam.d/sddm
           useradd --create-home poedeploy-ci
       - uses: actions/checkout@v4
-      - name: Test installer and dashboard
+      - name: Test installer and PoeDeck integration
         run: |
-          find installer ui apps/poedash -name '*.sh' -print0 | xargs -0 -n 1 bash -n
+          find installer ui -name '*.sh' -print0 | xargs -0 -n 1 bash -n
           bash -n poedeploy.sh
           bash -n poedeploy-latest
           runuser -u poedeploy-ci -- bash -euc '
             export XDG_STATE_HOME="$(mktemp -d)"
             trap '\''rm -rf -- "$XDG_STATE_HOME"'\'' EXIT
             python3 -m unittest discover -s tests -v
-            python3 -m unittest discover -s apps/poedash/tests -v
           '
       - name: Check real repository preflight without installing packages
         run: |

@@ -515,7 +515,7 @@ rm -f -- "$POEDEPLOY_LOG"
 
     def test_dashboard_is_standalone(self):
         root = Path(__file__).resolve().parents[1]
-        self.assertFalse((root / 'apps/poedash').exists())
+        self.assertEqual(sorted(path.name for path in (root / 'apps').iterdir()), ['README.md'])
         self.assertTrue((root / 'installer/poedeck-latest.sh').is_file())
 
     def test_live_log_switch_and_terminal_cleanup_in_a_real_pty(self):

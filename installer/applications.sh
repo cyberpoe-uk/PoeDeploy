@@ -2,8 +2,17 @@
 
 source "$SCRIPT_DIR/installer/poedeck-latest.sh"
 
-install_poedeck_from_repository() {
+install_poedeck_from_repository() (
+    if [[ -z "${POEDECK_CHECKOUT_DIR:-}" ]]; then
+        trap poedeck_checkout_cleanup EXIT
+    fi
     poedeck_install_latest "$@"
+)
+
+poedeploy_poedeck_selected() {
+    [[ "${SELECTED_SETUP_MODULES[poedeck]:-false}" == true ]] ||
+        [[ "${SELECTED_SETUP_MODULES[applications]:-false}" == true &&
+           " ${SELECTED_PACKAGES[*]} " == *' @poedeck '* ]]
 }
 
 install_bundled_dashboard_application() {
@@ -54,18 +63,8 @@ validate_dashboard_update_target() {
     local selected
     [[ -f "$selected_file" ]] || return 0
     selected=$(< "$selected_file")
-    case "$selected" in
-        poedash|poedeck) ;;
-        pendash)
-            if [[ "$requested" == poedash ]]; then
-                info "PoeDeck requires manual migration from the retired dashboard."
-                return 0
-            fi
-            ;;
-        *) warning "Unrecognised saved dashboard selection. Reinstall the intended dashboard."; return 1 ;;
-    esac
-    if [[ "$selected" != "$requested" && "$selected" != poedeck ]]; then
-        warning "The selected dashboard is $selected, but this control requested $requested. Use the $selected updater to repair the bar controls."
+    if [[ "$selected" != "$requested" ]]; then
+        warning 'A different dashboard is selected. Follow the PoeDeck migration guide before refreshing.'
         return 1
     fi
 }

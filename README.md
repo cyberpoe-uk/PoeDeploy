@@ -204,16 +204,15 @@ behavior still require on-device testing.
 
 The desktop dashboard now lives in [PoeDeck](https://github.com/cyberpoe-uk/PoeDeck).
 It remains optional. Select **PoeDeck (dashboard)** on Arch or the **PoeDeck
-desktop dashboard** stage on Debian-compatible systems. The installer selects
-the newest stable `vX.Y.Z` tag once per run. Dependency manifests and installation
-come from that same verified checkout. No dashboard source is bundled here.
+desktop dashboard** stage on Debian-compatible systems. PoeDeploy fetches the latest commit on PoeDeck’s `main` branch once per run and
+uses that same checkout for dependency planning and installation.
 
 See PoeDeck's [installation and manual migration guide](https://github.com/cyberpoe-uk/PoeDeck#readme)
 and [feature guide](https://github.com/cyberpoe-uk/PoeDeck/blob/main/FEATURES.md).
-Existing PoeDash users should back up and remove old startup integration before
-installing PoeDeck. Updates use `poedeck update` and its own stable release tags.
+Follow the manual migration guide before replacing an existing dashboard.
+PoeDeck’s standalone updater follows its own release policy.
 
-To verify the latest release without executing its installer:
+To verify the latest PoeDeck commit without executing its installer:
 
 ```bash
 bash installer/poedeck-latest.sh --dry-run

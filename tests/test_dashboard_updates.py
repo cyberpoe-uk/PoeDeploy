@@ -65,10 +65,10 @@ INSTALLER
         result = self.run_script(ROOT / 'poedeploy-latest', '--install-dashboard', 'unsupported')
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse(self.git_record.exists())
-        self.assertIn('requires poedash', result.stderr)
+        self.assertIn('requires poedeck', result.stderr)
 
     def test_dashboard_actions_use_main_while_full_setup_uses_stable(self):
-        for slug in ('poedash', None):
+        for slug in ('poedeck', None):
             with self.subTest(slug=slug):
                 self.git_record.unlink(missing_ok=True)
                 args = ['--install-dashboard', slug] if slug else []

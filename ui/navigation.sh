@@ -202,14 +202,14 @@ interactive_plan() {
                         esac
                     done
                     APPLICATIONS_ACTION='selected packages processed'
-                    if [[ " ${SELECTED_PACKAGES[*]} " == *' @poedash '* ]]; then screen=subtitle; else previous=applications; screen=review; fi
+                    if [[ " ${SELECTED_PACKAGES[*]} " == *' @poedeck '* ]]; then screen=subtitle; else previous=applications; screen=review; fi
                 else status=$?; [[ "$status" != 130 ]] || return 130; [[ "$RUN_MODE" != full ]] && screen=sections || screen=welcome; fi
                 ;;
             subtitle)
-                if ui_nav_prompt name "Dashboard subtitle [${POEDASH_NAME:-PoeDeck}]: "; then
-                    name=${name:-${POEDASH_NAME:-PoeDeck}}
+                if ui_nav_prompt name "Dashboard subtitle [${POEDECK_NAME:-PoeDeck}]: "; then
+                    name=${name:-${POEDECK_NAME:-PoeDeck}}
                     (( ${#name} <= 32 )) || continue
-                    POEDASH_NAME=$name; previous=subtitle; screen=review
+                    POEDECK_NAME=$name; previous=subtitle; screen=review
                 else status=$?; [[ "$status" != 130 ]] || return 130; screen=applications; fi
                 ;;
             review)
