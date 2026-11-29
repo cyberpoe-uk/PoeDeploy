@@ -574,20 +574,25 @@ poedeploy_apt_display_manager() {
     printf '%s\n' "${manager##*/}"
 }
 
-# Keep the SDDM transaction separate from the other selected packages.
-poedeploy_apt_sddm_install_plan() {
+# Simulate a separately confirmed desktop transaction.
+poedeploy_apt_desktop_install_plan() {
     local plan
-    poedeploy_apt_packages_available sddm || return 1
-    plan=$(LC_ALL=C sudo apt-get -s --no-install-recommends install -- sddm) || return 1
-    if grep -Eq '^(Remv|Purg) lightdm([ :]|$)' <<< "$plan"; then
-        poedeploy_repo_error 'The SDDM transaction would remove LightDM. Keep your current login screen.'
+    (( $# )) || return 0
+    poedeploy_apt_packages_available "$@" || return 1
+    plan=$(LC_ALL=C sudo apt-get -s --no-install-recommends install -- "$@") || return 1
+    if grep -Eq '^(Remv|Purg) (lightdm|sddm)([ :]|$)' <<< "$plan"; then
+        poedeploy_repo_error 'The desktop transaction would remove an installed login manager.'
         return 1
     fi
     if grep -Eq '^(Inst|Conf|Remv|Purg) (grub[^ :]*|shim[^ :]*|systemd-boot[^ :]*|linux-image[^ :]*|linux-base|mokutil|efibootmgr|fwupd[^ :]*|initramfs-tools[^ :]*|dracut[^ :]*)([ :]|$)' <<< "$plan"; then
-        poedeploy_repo_error 'The SDDM transaction includes boot packages. Resolve that transaction separately before using PoeDeploy.'
+        poedeploy_repo_error 'The desktop transaction includes boot packages. Resolve that transaction separately before using PoeDeploy.'
         return 1
     fi
     printf '%s\n' "$plan"
+}
+
+poedeploy_apt_sddm_install_plan() {
+    poedeploy_apt_desktop_install_plan sddm
 }
 
 poedeploy_apt_setup_sddm() {
@@ -650,6 +655,10 @@ poedeploy_apt_prepare_selection() {
         [[ "${SELECTED_SETUP_MODULES[$module]:-false}" == true ]] || continue
         if [[ "$module" == hyprland ]] && command -v Hyprland >/dev/null; then continue; fi
         read -ra stage_packages <<< "${APT_STAGE_PACKAGES[$module]:-}"
+        if [[ "$module" == ml4w ]]; then
+            poedeploy_ml4w_apt_install_plan "${stage_packages[@]}" >/dev/null || return 1
+            continue
+        fi
         packages+=("${stage_packages[@]}")
     done
     if [[ "${SELECTED_SETUP_MODULES[applications]:-false}" == true ]]; then
