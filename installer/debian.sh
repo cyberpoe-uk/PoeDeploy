@@ -299,7 +299,9 @@ poedeploy_apt_profile() {
                 if [[ "$snap_name" == code ]]; then label="$app (Snap, classic)"; fi
                 APPLICATIONS[$label]="snap:$snap_name"
             elif [[ "$package" == code ]]; then
-                APT_UNAVAILABLE+=('Visual Studio Code requires an available Microsoft APT package or the verified Microsoft Snap.')
+                APT_UNAVAILABLE+=('Visual Studio Code requires the official Microsoft APT repository or a working Snap service. Setup: https://code.visualstudio.com/docs/setup/linux')
+            elif [[ "$package" == spotify-client ]]; then
+                APT_UNAVAILABLE+=('Spotify requires its APT repository, a user-level Flathub remote, or a working Snap service. Setup: https://www.spotify.com/download/linux/')
             else
                 APT_UNAVAILABLE+=("$app has no available package from its supported sources.")
             fi
