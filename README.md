@@ -45,8 +45,7 @@ bash <(curl -fsSL https://cyberpoe.uk/poedeploy-latest)
 ```
 
 The launcher selects the highest stable version tag (`vMAJOR.MINOR.PATCH`) and
-displays its version. The latest stable tag checked for this README is
-[`v1.7.3`](https://github.com/cyberpoe-uk/PoeDeploy/tree/v1.7.3).
+displays its version. See the [stable tags](https://github.com/cyberpoe-uk/PoeDeploy/tags).
 If Git is missing, it asks before installing it. A checkout of `main` can contain
 changes beyond the stable tag:
 
