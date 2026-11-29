@@ -529,7 +529,7 @@ poedeploy_apt_install_poedash() {
     [[ "$POEDASH_NAME" == PoeDash ]] || name_flags=(--name "$POEDASH_NAME")
     install_bundled_dashboard_application PoeDeck poedash --skip-deps --non-interactive \
         "${name_flags[@]}" "${APT_POEDASH_FLAGS[@]}"
-    [[ "${FAILED_PACKAGES[*]}" != *PoeDash* ]] || return 1
+    [[ "${FAILED_PACKAGES[*]}" != *PoeDeck* ]] || return 1
     if [[ " ${APT_POEDASH_FLAGS[*]} " == *' --no-integrate '* ]]; then
         info 'Automatic startup requires Hyprland 0.55+ and a user-owned Lua configuration.'
         info 'Start PoeDeck from a Wayland session with ~/.local/bin/poedeck start.'

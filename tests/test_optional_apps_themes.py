@@ -45,16 +45,16 @@ install_bundled_dashboard_application() { printf 'DASHBOARD:%s:%s:%s\n' "$1" "$2
 SELECTED_PACKAGES=(@poedash)
 install_selected_applications
 ''')
-        self.assertIn('DASHBOARD:PoeDash:poedash:--skip-deps', output)
+        self.assertIn('DASHBOARD:PoeDeck:poedash:--skip-deps', output)
 
     def test_single_dashboard_and_independent_security_choices(self):
         self.check(r'''
 gum() { :; }
 choose_checklist() {
     options=$(cat)
-    [[ "$options" == *'PoeDash (dashboard)'* ]] || exit 91
+    [[ "$options" == *'PoeDeck (dashboard)'* ]] || exit 91
     [[ "$options" == *'Burp Suite (official PortSwigger installer)'* ]] || exit 93
-    [[ "${APPLICATIONS["PoeDash (dashboard)"]}" == @poedash ]] || exit 94
+    [[ "${APPLICATIONS["PoeDeck (dashboard)"]}" == @poedash ]] || exit 94
     echo 'Security tools (requires BlackArch repository)'
 }
 select_applications
@@ -64,11 +64,11 @@ select_applications
     def test_poedash_name_is_collected_before_background_installation(self):
         self.check(r'''
 gum() { :; }
-choose_checklist() { cat >/dev/null; echo 'PoeDash (dashboard)'; }
+choose_checklist() { cat >/dev/null; echo 'PoeDeck (dashboard)'; }
 select_applications <<< 'Office Dashboard'
 [[ "$POEDASH_NAME" == 'Office Dashboard' ]]
 install_bundled_dashboard_application() {
-    [[ "$*" == 'PoeDash poedash --skip-deps --non-interactive --name Office Dashboard' ]]
+    [[ "$*" == 'PoeDeck poedash --skip-deps --non-interactive --name Office Dashboard' ]]
 }
 install_selected_applications
 ''')
@@ -83,7 +83,7 @@ pd_logger_init() { :; }
 install_bundled_dashboard_application() { printf 'REFRESH:%s:%s:%s\n' "$1" "$2" "$3"; }
 main --install-dashboard poedash
 ''')
-        self.assertIn('REFRESH:PoeDash update:poedash:--skip-deps', output)
+        self.assertIn('REFRESH:PoeDeck update:poedash:--skip-deps', output)
 
     def test_dashboard_refresh_reports_installer_failure(self):
         self.check(r'''
@@ -94,6 +94,16 @@ validate_dashboard_update_target() { :; }
 pd_logger_init() { :; }
 install_bundled_dashboard_application() { FAILED_PACKAGES+=("$1"); }
 if main --install-dashboard poedash; then exit 91; fi
+''')
+
+    def test_apt_poedeck_failure_is_reported(self):
+        self.check(r'''
+source "$SCRIPT_DIR/installer/debian.sh"
+poedeploy_poedash_apt_packages() { :; }
+poedeploy_package_install() { :; }
+poedeploy_apt_poedash_flags() { APT_POEDASH_FLAGS=(); }
+install_bundled_dashboard_application() { FAILED_PACKAGES+=("$1"); }
+if poedeploy_apt_install_poedash; then exit 91; fi
 ''')
 
     def test_plymouth_cancellation_ignores_partial_output(self):
