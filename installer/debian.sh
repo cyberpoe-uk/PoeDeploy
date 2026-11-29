@@ -574,6 +574,22 @@ poedeploy_apt_display_manager() {
     printf '%s\n' "${manager##*/}"
 }
 
+# Keep the SDDM transaction separate from the other selected packages.
+poedeploy_apt_sddm_install_plan() {
+    local plan
+    poedeploy_apt_packages_available sddm || return 1
+    plan=$(LC_ALL=C sudo apt-get -s --no-install-recommends install -- sddm) || return 1
+    if grep -Eq '^(Remv|Purg) lightdm([ :]|$)' <<< "$plan"; then
+        poedeploy_repo_error 'The SDDM transaction would remove LightDM. Keep your current login screen.'
+        return 1
+    fi
+    if grep -Eq '^(Inst|Conf|Remv|Purg) (grub[^ :]*|shim[^ :]*|systemd-boot[^ :]*|linux-image[^ :]*|linux-base|mokutil|efibootmgr|fwupd[^ :]*|initramfs-tools[^ :]*|dracut[^ :]*)([ :]|$)' <<< "$plan"; then
+        poedeploy_repo_error 'The SDDM transaction includes boot packages. Resolve that transaction separately before using PoeDeploy.'
+        return 1
+    fi
+    printf '%s\n' "$plan"
+}
+
 poedeploy_apt_setup_sddm() {
     local manager answer
     manager=$(poedeploy_apt_display_manager) || return 1
@@ -584,7 +600,18 @@ poedeploy_apt_setup_sddm() {
         SDDM_ACTION=skipped
         return 0
     fi
-    poedeploy_package_install sddm || return 1
+    if ! poedeploy_package_installed sddm; then
+        local plan
+        plan=$(poedeploy_apt_sddm_install_plan) || return 1
+        if grep -Eq '^(Remv|Purg) ' <<< "$plan"; then
+            info 'APT needs to remove packages to install SDDM. Review the changes and confirm in APT to proceed.'
+            # APT displays the actual transaction before asking for confirmation.
+            sudo apt-get -o APT::Get::Assume-Yes=false -o APT::Get::Trivial-Only=false \
+                --no-install-recommends install -- sddm || return 1
+        else
+            poedeploy_package_install sddm || return 1
+        fi
+    fi
     if [[ "$(poedeploy_apt_display_manager)" != sddm ]]; then
         info 'Select sddm in the distribution dialog.'
         sudo dpkg-reconfigure --frontend=dialog sddm || return 1
@@ -654,6 +681,10 @@ poedeploy_apt_prepare_selection() {
         while IFS= read -r package; do
             [[ -z "${seen[$package]:-}" ]] || continue
             seen[$package]=1
+            if [[ "$package" == sddm ]]; then
+                poedeploy_apt_sddm_install_plan >/dev/null || return 1
+                continue
+            fi
             transaction+=("$package")
         done <<< "$missing"
     fi
