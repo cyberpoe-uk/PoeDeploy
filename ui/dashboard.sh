@@ -333,6 +333,7 @@ ui_cleanup() {
         rm -rf -- "$PD_UI_DIR"
         PD_UI_ACTIVE=false
     fi
+    if declare -F poedeck_checkout_cleanup >/dev/null; then poedeck_checkout_cleanup; fi
     _pd_restore_terminal
     tput cnorm 2>/dev/null || true
     return "$status"

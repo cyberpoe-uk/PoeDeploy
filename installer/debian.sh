@@ -177,10 +177,10 @@ poedeploy_apt_profile() {
     [[ "$manager" == none ]] || SETUP_MODULE_LABELS[sddm]="Switch login screen from $manager to SDDM"
     SETUP_MODULE_LABELS[sddm_theme]='ML4W SDDM login theme'
     APT_STAGE_PACKAGES[sddm_theme]=$APT_ML4W_SDDM_PACKAGES
-    SETUP_MODULE_LABELS[poedash]='PoeDash desktop dashboard'
-    SETUP_MODULE_LABELS[poedash_power]='PoeDash automatic battery power profiles'
-    APT_STAGE_PACKAGES[poedash]=$(paste -sd ' ' "$SCRIPT_DIR/apps/poedash/apt-packages.txt")
-    APT_STAGE_PACKAGES[poedash_power]=''
+    SETUP_MODULE_LABELS[poedeck]='PoeDeck desktop dashboard'
+    SETUP_MODULE_LABELS[poedeck_power]='PoeDeck automatic battery power profiles'
+    APT_STAGE_PACKAGES[poedeck]='' # Resolved from a pinned checkout only after selection.
+    APT_STAGE_PACKAGES[poedeck_power]=''
     if APT_STAGE_PACKAGES[ml4w]=$(poedeploy_ml4w_apt_packages) &&
        [[ "${XDG_CONFIG_HOME:-$HOME/.config}" == "$HOME/.config" ]]; then
         SETUP_MODULE_LABELS[ml4w]='ML4W stable desktop (APT preview)'
@@ -188,7 +188,7 @@ poedeploy_apt_profile() {
         APT_STAGE_PACKAGES[ml4w]=''
         APT_UNAVAILABLE+=('ML4W preview requires Debian or Kali, Hyprland 0.57 or newer, and the default ~/.config location.')
     fi
-    for module in base gpu nvidia nvidia_initramfs network ml4w hyprland timeshift zram sddm sddm_theme matebook_audio poedash poedash_power applications browser shares; do
+    for module in base gpu nvidia nvidia_initramfs network ml4w hyprland timeshift zram sddm sddm_theme matebook_audio poedeck poedeck_power applications browser shares; do
         case "$module" in
             ml4w) [[ -n "${APT_STAGE_PACKAGES[ml4w]}" ]] || continue ;;
             nvidia)
@@ -241,10 +241,10 @@ poedeploy_apt_profile() {
                     APT_UNAVAILABLE+=('MateBook audio requires HKF-WXX with codec subsystem 0x19e53285.')
                     continue
                 fi ;;
-            poedash_power)
+            poedeck_power)
                 poedeploy_apt_battery_present || continue
                 if ! poedeploy_apt_power_backend; then
-                    APT_UNAVAILABLE+=('PoeDash battery policy needs a supported power manager without conflicts.')
+                    APT_UNAVAILABLE+=('PoeDeck battery policy needs a supported power manager without conflicts.')
                     continue
                 fi ;;
         esac
@@ -273,8 +273,8 @@ poedeploy_apt_profile() {
     done
     for app in "${!APT_APPLICATIONS[@]}"; do
         package=${APT_APPLICATIONS[$app]}
-        if [[ "$package" == @poedash ]]; then
-            mapfile -t packages < <(poedeploy_poedash_apt_packages)
+        if [[ "$package" == @poedeck ]]; then
+            packages=() # Optional PoeDeck dependencies are checked after selection.
         else
             local app_id="${APT_FLATPAK_APPS[$app]:-}" snap_name="${APT_APP_SNAPS[$app]:-}" label
             poedeploy_package_installed "$package" && continue
@@ -463,16 +463,16 @@ poedeploy_apt_enable_localsend_flathub() {
     flatpak install --user --noninteractive flathub org.localsend.localsend_app//stable
 }
 
-poedeploy_apt_poedash_flags() {
+poedeploy_apt_poedeck_flags() {
     local config="${XDG_CONFIG_HOME:-$HOME/.config}/hypr/hyprland.lua" version
-    APT_POEDASH_FLAGS=(--no-start)
+    APT_POEDECK_FLAGS=(--no-start)
     if [[ -f "$config" && -O "$config" ]] &&
        version=$(Hyprland --version 2>/dev/null) &&
        [[ "$version" =~ Hyprland[[:space:]]+v?([0-9]+)\.([0-9]+) ]] &&
        (( 10#${BASH_REMATCH[1]} > 0 || 10#${BASH_REMATCH[2]} >= 55 )); then
-        APT_POEDASH_FLAGS+=(--hyprland-config "$config")
+        APT_POEDECK_FLAGS+=(--hyprland-config "$config")
     else
-        APT_POEDASH_FLAGS+=(--no-integrate)
+        APT_POEDECK_FLAGS+=(--no-integrate)
     fi
 }
 
@@ -513,41 +513,44 @@ poedeploy_apt_power_backend() {
             return 1
         fi
     done
-    APT_STAGE_PACKAGES[poedash_power]=''
+    APT_STAGE_PACKAGES[poedeck_power]=''
     if command -v powerprofilesctl >/dev/null || command -v tuned-adm >/dev/null ||
        poedeploy_package_installed tuned; then
         return 0
     fi
-    APT_STAGE_PACKAGES[poedash_power]='power-profiles-daemon'
+    APT_STAGE_PACKAGES[poedeck_power]='power-profiles-daemon'
 }
 
-poedeploy_apt_install_poedash() {
+poedeploy_apt_install_poedeck() {
     local -a packages name_flags=()
-    mapfile -t packages < <(poedeploy_poedash_apt_packages)
+    local manifest
+    poedeck_prepare_checkout || return 1
+    manifest=$(poedeploy_poedeck_apt_packages) || return 1
+    mapfile -t packages <<< "$manifest"
     poedeploy_package_install "${packages[@]}" || return 1
-    poedeploy_apt_poedash_flags
-    [[ "$POEDASH_NAME" == PoeDash ]] || name_flags=(--name "$POEDASH_NAME")
-    install_bundled_dashboard_application PoeDash poedash --skip-deps --non-interactive \
-        "${name_flags[@]}" "${APT_POEDASH_FLAGS[@]}"
-    [[ "${FAILED_PACKAGES[*]}" != *PoeDash* ]] || return 1
-    if [[ " ${APT_POEDASH_FLAGS[*]} " == *' --no-integrate '* ]]; then
+    poedeploy_apt_poedeck_flags
+    [[ "$POEDECK_NAME" == PoeDeck ]] || name_flags=(--name "$POEDECK_NAME")
+    install_bundled_dashboard_application PoeDeck poedeck --skip-deps --non-interactive \
+        "${name_flags[@]}" "${APT_POEDECK_FLAGS[@]}"
+    [[ "${FAILED_PACKAGES[*]}" != *PoeDeck* ]] || return 1
+    if [[ " ${APT_POEDECK_FLAGS[*]} " == *' --no-integrate '* ]]; then
         info 'Automatic startup requires Hyprland 0.55+ and a user-owned Lua configuration.'
-        info 'Start PoeDash from a Wayland session with ~/.local/bin/poedash start.'
+        info 'Start PoeDeck from a Wayland session with ~/.local/bin/poedeck start.'
     else
-        info 'PoeDash is configured to start at the next Hyprland login.'
+        info 'PoeDeck is configured to start at the next Hyprland login.'
     fi
 }
 
-poedeploy_apt_enable_poedash_power() {
-    local answer script="${XDG_CONFIG_HOME:-$HOME/.config}/poedash/scripts/power-control.py"
+poedeploy_apt_enable_poedeck_power() {
+    local answer script="${XDG_CONFIG_HOME:-$HOME/.config}/poedeck/scripts/power-control.py"
     if [[ ! -r "$script" ]]; then
-        warning 'Select the PoeDash desktop dashboard section before enabling battery profiles.'
+        warning 'Select the PoeDeck desktop dashboard section before enabling battery profiles.'
         return 1
     fi
     poedeploy_apt_battery_present && poedeploy_apt_power_backend || return 1
-    ui_prompt answer 'Enable PoeDash automatic battery power profiles? [y/N]: ' || return 1
+    ui_prompt answer 'Enable PoeDeck automatic battery power profiles? [y/N]: ' || return 1
     [[ "$answer" =~ ^([Yy]|[Yy][Ee][Ss])$ ]] || return 0
-    if [[ -n "${APT_STAGE_PACKAGES[poedash_power]}" ]]; then
+    if [[ -n "${APT_STAGE_PACKAGES[poedeck_power]}" ]]; then
         poedeploy_package_install power-profiles-daemon || return 1
     fi
     /usr/bin/python3 "$script" enable
@@ -651,10 +654,16 @@ poedeploy_apt_prepare_selection() {
     local action="${1:-check}" module package missing
     local -a packages=() stage_packages=() transaction=()
     local -A seen=()
-    if [[ "${SELECTED_SETUP_MODULES[poedash_power]:-false}" == true &&
-          "${SELECTED_SETUP_MODULES[poedash]:-false}" != true &&
-          ! -r "${XDG_CONFIG_HOME:-$HOME/.config}/poedash/scripts/power-control.py" ]]; then
-        poedeploy_repo_error 'Select the PoeDash desktop dashboard together with automatic battery profiles.'
+    if poedeploy_poedeck_selected; then
+        poedeck_prepare_checkout || return 1
+        local manifest
+        manifest=$(poedeploy_poedeck_apt_packages) || return 1
+        APT_STAGE_PACKAGES[poedeck]=$(paste -sd ' ' <<< "$manifest")
+    fi
+    if [[ "${SELECTED_SETUP_MODULES[poedeck_power]:-false}" == true &&
+          "${SELECTED_SETUP_MODULES[poedeck]:-false}" != true &&
+          ! -r "${XDG_CONFIG_HOME:-$HOME/.config}/poedeck/scripts/power-control.py" ]]; then
+        poedeploy_repo_error 'Select the PoeDeck desktop dashboard together with automatic battery profiles.'
         return 1
     fi
     for module in "${SETUP_MODULE_IDS[@]}"; do
@@ -668,8 +677,8 @@ poedeploy_apt_prepare_selection() {
     done
     if [[ "${SELECTED_SETUP_MODULES[applications]:-false}" == true ]]; then
         for package in "${SELECTED_PACKAGES[@]}"; do
-            if [[ "$package" == @poedash ]]; then
-                mapfile -t stage_packages < <(poedeploy_poedash_apt_packages)
+            if [[ "$package" == @poedeck ]]; then
+                read -ra stage_packages <<< "${APT_STAGE_PACKAGES[poedeck]}"
                 packages+=("${stage_packages[@]}")
             elif [[ "$package" == flatpak:* ]]; then
                 poedeploy_flatpak_available "${package#flatpak:}" ||
@@ -766,8 +775,8 @@ poedeploy_apt_stage() {
                 return 0
             fi
             for package in "${SELECTED_PACKAGES[@]}"; do
-                if [[ "$package" == @poedash ]]; then
-                    poedeploy_apt_install_poedash || return 1
+                if [[ "$package" == @poedeck ]]; then
+                    poedeploy_apt_install_poedeck || return 1
                 elif [[ "$package" == flatpak:* ]]; then
                     poedeploy_flatpak_available "${package#flatpak:}" || return 1
                     flatpak install --user --noninteractive flathub "${package#flatpak:}//stable" || return 1
@@ -816,8 +825,8 @@ poedeploy_apt_stage() {
             ;;
         ml4w) poedeploy_setup_ml4w_apt ;;
         matebook_audio) setup_matebook_audio ;;
-        poedash) poedeploy_apt_install_poedash ;;
-        poedash_power) poedeploy_apt_enable_poedash_power ;;
+        poedeck) poedeploy_apt_install_poedeck ;;
+        poedeck_power) poedeploy_apt_enable_poedeck_power ;;
         browser) ensure_command_dependencies xdg-settings:xdg-utils && select_default_browser ;;
         shares) configure_network_shares ;;
         *)
@@ -834,8 +843,11 @@ poedeploy_apt_stage() {
     esac
 }
 
-poedeploy_poedash_apt_packages() {
-    cat "$SCRIPT_DIR/apps/poedash/apt-packages.txt"
+poedeploy_poedeck_apt_packages() {
+    [[ -n "${POEDECK_CHECKOUT_DIR:-}" && -r "$POEDECK_CHECKOUT_DIR/apt-packages.txt" ]] || {
+        poedeploy_repo_error 'Prepare the PoeDeck checkout before checking dependencies.'; return 1;
+    }
+    cat "$POEDECK_CHECKOUT_DIR/apt-packages.txt"
 }
 
 poedeploy_apt_show_capabilities() {

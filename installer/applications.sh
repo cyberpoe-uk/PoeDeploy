@@ -1,21 +1,25 @@
 #!/usr/bin/env bash
 
-install_bundled_dashboard_application() {
-    local name="$1" relative_source="$2"
-    shift 2
-    local source_dir="$SCRIPT_DIR/apps/$relative_source"
+source "$SCRIPT_DIR/installer/poedeck-latest.sh"
 
-    ui_set_operation "Installing bundled $name"
-    if [[ ! -r "$source_dir/install.sh" ]]; then
-        warning "Bundled $name installer is missing: $source_dir/install.sh"
-        FAILED_PACKAGES+=("$name")
-        return 0
+install_poedeck_from_repository() (
+    if [[ -z "${POEDECK_CHECKOUT_DIR:-}" ]]; then
+        trap poedeck_checkout_cleanup EXIT
     fi
-    if ! bash -n "$source_dir/install.sh"; then
-        warning "Bundled $name installer has invalid Bash syntax."
-        FAILED_PACKAGES+=("$name")
-        return 0
-    fi
+    poedeck_install_latest "$@"
+)
+
+poedeploy_poedeck_selected() {
+    [[ "${SELECTED_SETUP_MODULES[poedeck]:-false}" == true ]] ||
+        [[ "${SELECTED_SETUP_MODULES[applications]:-false}" == true &&
+           " ${SELECTED_PACKAGES[*]} " == *' @poedeck '* ]]
+}
+
+install_bundled_dashboard_application() {
+    local name="$1"
+    shift 2
+
+    ui_set_operation "Installing $name"
     local files_only=false non_interactive=false option status=0
     for option in "$@"; do
         case "$option" in
@@ -34,16 +38,16 @@ install_bundled_dashboard_application() {
     fi
     if [[ "${POE_BACKEND:-pacman}" == apt && "$files_only" == true && "$non_interactive" == true ]]; then
         if [[ -n "${POEDEPLOY_LOG:-}" && ( "${PD_UI_ACTIVE:-false}" != true || "${PD_TERMINAL_OWNED:-false}" == true ) ]]; then
-            bash "$source_dir/install.sh" "$@" 2>&1 | tee -a -- "$POEDEPLOY_LOG" || status=$?
+            install_poedeck_from_repository "$@" 2>&1 | tee -a -- "$POEDEPLOY_LOG" || status=$?
         else
-            bash "$source_dir/install.sh" "$@" || status=$?
+            install_poedeck_from_repository "$@" || status=$?
         fi
     else
-        ui_run_interactive bash "$source_dir/install.sh" "$@" || status=$?
+        ui_run_interactive install_poedeck_from_repository "$@" || status=$?
     fi
     if ((status == 0)); then
         INSTALLED_PACKAGES+=("$name")
-        success "$name installed successfully from the PoeDeploy bundle."
+        success "$name installed successfully."
     else
         if [[ -n "${POEDEPLOY_LOG:-}" ]]; then
             warning "$name installation failed. Review $POEDEPLOY_LOG."
@@ -59,18 +63,8 @@ validate_dashboard_update_target() {
     local selected
     [[ -f "$selected_file" ]] || return 0
     selected=$(< "$selected_file")
-    case "$selected" in
-        poedash) ;;
-        pendash)
-            if [[ "$requested" == poedash ]]; then
-                info "Migrating the retired dashboard to PoeDash."
-                return 0
-            fi
-            ;;
-        *) warning "Unrecognised saved dashboard selection. Reinstall the intended dashboard."; return 1 ;;
-    esac
     if [[ "$selected" != "$requested" ]]; then
-        warning "The selected dashboard is $selected, but this control requested $requested. Use the $selected updater to repair the bar controls."
+        warning 'A different dashboard is selected. Follow the PoeDeck migration guide before refreshing.'
         return 1
     fi
 }

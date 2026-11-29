@@ -74,7 +74,7 @@ SELECTED_PACKAGES=()
 
 SELECTED_APPS=()
 
-POEDASH_NAME="PoeDash"
+POEDECK_NAME="PoeDeck"
 
 ML4W_ENABLED=false
 
@@ -3218,7 +3218,7 @@ declare -A APPLICATIONS=(
 
     ["Burp Suite (official PortSwigger installer)"]="@burp"
 
-    ["PoeDash (dashboard)"]="@poedash"
+    ["PoeDeck (dashboard)"]="@poedeck"
 
     ["Proton VPN"]="proton-vpn-gtk-app"
 
@@ -3309,17 +3309,17 @@ select_applications() {
 
     done
 
-    if [[ " ${SELECTED_PACKAGES[*]} " == *" @poedash "* ]]; then
+    if [[ " ${SELECTED_PACKAGES[*]} " == *" @poedeck "* ]]; then
         local requested_name
-        if ! ui_prompt requested_name "Dashboard subtitle [PoeDash]: "; then
+        if ! ui_prompt requested_name "Dashboard subtitle [PoeDeck]: "; then
             requested_name=""
         fi
-        requested_name=${requested_name:-PoeDash}
+        requested_name=${requested_name:-PoeDeck}
         if (( ${#requested_name} > 32 )) || [[ "$requested_name" == *$'\n'* || "$requested_name" == *$'\r'* ]]; then
-            warning "Dashboard subtitle must contain 1–32 printable characters. Using PoeDash."
-            requested_name="PoeDash"
+            warning "Dashboard subtitle must contain 1–32 printable characters. Using PoeDeck."
+            requested_name="PoeDeck"
         fi
-        POEDASH_NAME="$requested_name"
+        POEDECK_NAME="$requested_name"
     fi
 
 
@@ -3416,9 +3416,9 @@ install_selected_applications() {
 
     for package in "${SELECTED_PACKAGES[@]}"; do
         case "$package" in
-            @poedash)
-                install_bundled_dashboard_application PoeDash poedash \
-                    --skip-deps --non-interactive --name "$POEDASH_NAME"
+            @poedeck)
+                install_bundled_dashboard_application PoeDeck poedeck \
+                    --non-interactive --name "$POEDECK_NAME"
                 continue
                 ;;
             @blackarch|@security-tools|@burp)
@@ -4465,7 +4465,7 @@ run_setup_module() {
 
 PD_PERSIST_VARIABLES=(
     FAILED_PACKAGES SKIPPED_PACKAGES INSTALLED_PACKAGES SELECTED_PACKAGES SELECTED_APPS
-    POEDASH_NAME ML4W_ENABLED CONFIGURE_ML4W_SDDM DEFAULT_BROWSER_ACTION SECURE_BOOT_ACTION
+    POEDECK_NAME ML4W_ENABLED CONFIGURE_ML4W_SDDM DEFAULT_BROWSER_ACTION SECURE_BOOT_ACTION
     SECURE_BOOT_VERIFY_STATUS SECURE_BOOT_OTHER_FILES_WARNING SECURE_BOOT_AUTOMATIC_ACTION
     BOOT_IMAGE_ACTION VERIFIED_PLYMOUTH_UKIS UKI_ACTION GPU_VENDOR GPU_MODEL BOOTLOADER
     UKI_ENABLED UKI_BOOTED UKI_STATUS UKI_BOOT_ROOT UKI_SPLASH_PATH UKI_CMDLINE_WRITE_ATTEMPTED
@@ -4492,7 +4492,7 @@ pd_save_child_state() {
 setup_module_needs_terminal() {
     # Keep every menu's context and confirmations together. Package-only stages
     # remain on the dashboard; their sudo and external tools use the same handoff.
-    case "$1" in plymouth|uki|ml4w|sddm|sddm_theme|fingerprint|browser|shares|matebook_audio|poedash_power|secure_boot|nvidia) return 0 ;; *) return 1 ;; esac
+    case "$1" in plymouth|uki|ml4w|sddm|sddm_theme|fingerprint|browser|shares|matebook_audio|poedeck_power|secure_boot|nvidia) return 0 ;; *) return 1 ;; esac
 }
 
 run_dashboard_stage() {
@@ -4641,21 +4641,22 @@ poedeploy_prepare_arch_repositories() {
 
 main() {
     if [[ "${1:-}" == --install-dashboard ]]; then
-        [[ -n "${2:-}" ]] || die "--install-dashboard requires poedash."
+        [[ -n "${2:-}" ]] || die "--install-dashboard requires poedeck."
         load_version
         check_not_root
         [[ "${POE_BACKEND:-pacman}" != pacman ]] || check_arch
-        validate_dashboard_update_target "$2" || return $?
+        local dashboard_target="$2"
+        validate_dashboard_update_target "$dashboard_target" || return $?
         pd_logger_init
         local dashboard_failures=${#FAILED_PACKAGES[@]}
-        case "$2" in
-            poedash)
+        case "$dashboard_target" in
+            poedeck)
                 local -a flags=(--skip-deps --non-interactive)
                 if [[ "${POE_BACKEND:-pacman}" == apt ]]; then
-                    poedeploy_apt_poedash_flags
-                    flags+=("${APT_POEDASH_FLAGS[@]}")
+                    poedeploy_apt_poedeck_flags
+                    flags+=("${APT_POEDECK_FLAGS[@]}")
                 fi
-                install_bundled_dashboard_application "PoeDash update" poedash "${flags[@]}"
+                install_bundled_dashboard_application "PoeDeck update" poedeck "${flags[@]}"
                 ;;
             *) die "Unknown dashboard: $2" ;;
         esac
@@ -4746,6 +4747,14 @@ main() {
         fi
     fi
 
+    if poedeploy_poedeck_selected; then
+        # Prepare in the parent shell so the APT pipeline and stage workers share the checkout.
+        if [[ "${POE_BACKEND:-pacman}" == apt ]] && ! command -v git >/dev/null; then
+            poedeploy_package_install git || return 1
+        fi
+        trap poedeck_checkout_cleanup EXIT
+        poedeck_prepare_checkout || return 1
+    fi
     if [[ "${POE_BACKEND:-pacman}" == apt ]]; then
         poedeploy_apt_prepare_selection apply 2>&1 | tee -a "$POEDEPLOY_LOG" || return 1
     else

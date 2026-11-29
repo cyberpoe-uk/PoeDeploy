@@ -365,6 +365,7 @@ if poedeploy_apt_prepare_selection; then exit 91; fi
     def test_apt_catalog_selects_proton_vpn_spotify_and_vscode_providers(self):
         self.shell(r'''
 POE_BACKEND=apt
+flatpak() { return 1; }
 poedeploy_package_installed() { return 1; }
 poedeploy_apt_packages_available() { [[ "$1" != spotify-client && "$1" != code ]]; }
 poedeploy_flatpak_available() { [[ "$1" == com.spotify.Client ]]; }
@@ -386,6 +387,7 @@ poedeploy_apt_stage applications
     def test_optional_apps_offer_source_setup_only_when_configured_providers_are_missing(self):
         self.shell(r'''
 POE_BACKEND=apt
+flatpak() { return 1; }
 dpkg() { [[ "$*" == --print-architecture ]] && echo amd64; }
 poedeploy_package_installed() { return 1; }
 poedeploy_apt_packages_available() {
@@ -499,11 +501,11 @@ poedeploy_apt_seed_hyprland "$CONFIG_DIR" "$EXAMPLE"
         self.shell(r'''
 POE_BACKEND=apt
 setup_matebook_audio() { echo MATEBOOK; }
-poedeploy_apt_install_poedash() { echo DASHBOARD; }
-poedeploy_apt_enable_poedash_power() { echo BATTERY; }
+poedeploy_apt_install_poedeck() { echo DASHBOARD; }
+poedeploy_apt_enable_poedeck_power() { echo BATTERY; }
 [[ "$(run_setup_module matebook_audio)" == MATEBOOK ]]
-[[ "$(run_setup_module poedash)" == DASHBOARD ]]
-[[ "$(run_setup_module poedash_power)" == BATTERY ]]
+[[ "$(run_setup_module poedeck)" == DASHBOARD ]]
+[[ "$(run_setup_module poedeck_power)" == BATTERY ]]
 ''')
 
     def test_debian_and_kali_ml4w_resolve_native_applet_names(self):
@@ -520,19 +522,19 @@ POE_OS_ID=kali
 [[ $(poedeploy_ml4w_apt_packages) == *" network-manager-applet "* ]]
 ''')
 
-    def test_apt_poedash_failure_is_logged_without_terminal_handoff(self):
+    def test_apt_poedeck_failure_is_logged_without_terminal_handoff(self):
         with tempfile.TemporaryDirectory() as tmp:
-            bundle = Path(tmp) / 'apps/poedash'
+            bundle = Path(tmp) / 'installer'
             bundle.mkdir(parents=True)
-            (bundle / 'install.sh').write_text('echo "PoeDash: fixture error" >&2\nexit 7\n')
+            (bundle / 'poedeck-latest.sh').write_text('echo "PoeDeck: fixture error" >&2\nexit 7\n')
             self.shell(r'''
 POE_BACKEND=apt
-SCRIPT_DIR="$FIXTURE"
+install_poedeck_from_repository() { bash "$FIXTURE/installer/poedeck-latest.sh" "$@"; }
 POEDEPLOY_LOG="$FIXTURE/install.log"
 ui_run_interactive() { exit 99; }
-install_bundled_dashboard_application PoeDash poedash --skip-deps --non-interactive
-[[ "${FAILED_PACKAGES[*]}" == PoeDash ]]
-grep -F 'PoeDash: fixture error' "$POEDEPLOY_LOG"
+install_bundled_dashboard_application PoeDeck poedeck --skip-deps --non-interactive
+[[ "${FAILED_PACKAGES[*]}" == PoeDeck ]]
+grep -F 'PoeDeck: fixture error' "$POEDEPLOY_LOG"
 ''', FIXTURE=tmp)
 
     def test_ml4w_addon_backs_up_placeholder_and_reuses_existing_install(self):
@@ -570,18 +572,18 @@ pipx() {
 poedeploy_ml4w_install_hyprmod
 ''', FIXTURE=tmp)
 
-    def test_poedash_autostart_checks_lua_and_version(self):
+    def test_poedeck_autostart_checks_lua_and_version(self):
         with tempfile.TemporaryDirectory() as tmp:
             config = Path(tmp) / "hypr/hyprland.lua"
             config.parent.mkdir()
             config.touch()
             self.shell(r'''
 Hyprland() { echo 'Hyprland 0.55.1'; }
-poedeploy_apt_poedash_flags
-[[ "${APT_POEDASH_FLAGS[*]}" == "--no-start --hyprland-config $XDG_CONFIG_HOME/hypr/hyprland.lua" ]]
+poedeploy_apt_poedeck_flags
+[[ "${APT_POEDECK_FLAGS[*]}" == "--no-start --hyprland-config $XDG_CONFIG_HOME/hypr/hyprland.lua" ]]
 Hyprland() { echo 'Hyprland 0.54.0'; }
-poedeploy_apt_poedash_flags
-[[ "${APT_POEDASH_FLAGS[*]}" == '--no-start --no-integrate' ]]
+poedeploy_apt_poedeck_flags
+[[ "${APT_POEDECK_FLAGS[*]}" == '--no-start --no-integrate' ]]
 ''', XDG_CONFIG_HOME=tmp)
 
     def test_rejected_transaction_never_calls_package_install(self):

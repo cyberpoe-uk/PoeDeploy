@@ -185,11 +185,11 @@ poedeploy_deploy_ml4w_apt() (
 
     ui_set_operation 'Backing up and applying ML4W desktop configuration'
     /usr/bin/python3 "$SCRIPT_DIR/installer/ml4w-apt.py" "$workspace/ml4w.tar.gz" "$tools" "$tag" "$commit" "$walker_ready" || return 1
-    local dashboard_root="${XDG_CONFIG_HOME:-$HOME/.config}/poedash"
+    local dashboard_root="${XDG_CONFIG_HOME:-$HOME/.config}/poedeck"
     if [[ -f "$dashboard_root/scripts/dashboard-control.py" && -f "$dashboard_root/scripts/start.sh" ]]; then
-        /usr/bin/python3 "$SCRIPT_DIR/apps/poedash/assets/scripts/dashboard-control.py" \
+        /usr/bin/python3 "$dashboard_root/scripts/dashboard-control.py" \
             --root "$dashboard_root" quickshell ||
-            warning 'Could not restore the PoeDash control in the ML4W QuickShell bar.'
+            warning 'Could not restore the PoeDeck control in the ML4W QuickShell bar.'
     fi
     printf '%s\n' 'ML4W configuration installed. Select Hyprland at your next login.'
 )

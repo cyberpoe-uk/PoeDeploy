@@ -282,9 +282,9 @@ def deploy(archive, tools, home, release, commit, walker_ready=False):
         startup.write_text(text)
         adapt_hyprmod_launcher(desktop)
         adapt_power_menu(desktop)
-        preserve_hook(config / 'hypr/hyprland.lua', lua, '-- BEGIN POEDASH', '-- END POEDASH')
+        preserve_hook(config / 'hypr/hyprland.lua', lua, '-- BEGIN POEDECK', '-- END POEDECK')
         preserve_hook(config / 'matugen/config.toml', desktop / 'matugen/config.toml',
-                      '# BEGIN POEDASH', '# END POEDASH')
+                      '# BEGIN POEDECK', '# END POEDECK')
         for file in (desktop / 'hypr').rglob('*.lua'):
             subprocess.run(['luac5.4', '-p', str(file)], check=True)
         preserve_hyprmod(config / 'hypr', desktop / 'hypr')

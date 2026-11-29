@@ -96,8 +96,8 @@ main() {
     [[ "$backend" != unsupported ]] ||
         die "Unsupported distribution (${PRETTY_NAME:-${ID:-unknown}}, version ${VERSION_ID:-unknown}). Request support: https://github.com/cyberpoe-uk/PoeDeploy/issues"
 
-    if [[ "${1:-}" == --install-dashboard && "${2:-}" != poedash ]]; then
-        die '--install-dashboard requires poedash.'
+    if [[ "${1:-}" == --install-dashboard && "${2:-}" != poedeck ]]; then
+        die '--install-dashboard requires poedeck.'
     fi
     if [[ "$backend" == apt ]]; then
         case "${1:-}" in

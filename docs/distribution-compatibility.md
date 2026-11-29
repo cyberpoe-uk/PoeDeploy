@@ -12,9 +12,9 @@ independently of this profile.
 | Base utilities and networking | Pacman | APT candidates | APT candidates | APT candidates |
 | SMB and NFS | Existing mount verification | Same workflow with `cifs-utils` and `nfs-common` | Same as Debian | Same as Debian |
 | Hyprland | Existing ML4W workflow | Native packages if available | Native packages if available | Native packages if available |
-| PoeDash | GTK with Hyprland Lua integration | GTK with automatic startup on compatible Hyprland Lua setups | Same as Debian | Same as Debian |
+| PoeDeck | GTK with Hyprland Lua integration | GTK with automatic startup on compatible Hyprland Lua setups | Same as Debian | Same as Debian |
 | MateBook audio | HKF-WXX with the matching codec | Same hardware gate with APT alsa-tools | Same as Debian | Same as Debian |
-| PoeDash battery profiles | Existing power policy | Opt-in on systems with an internal battery | Same as Debian | Same as Debian |
+| PoeDeck battery profiles | Existing power policy | Opt-in on systems with an internal battery | Same as Debian | Same as Debian |
 | ML4W | Existing upstream installer | Current stable desktop preview when dependencies resolve | Same as Debian | Manual upstream setup |
 | SDDM | Existing setup and themes | Native package, optional switch, and ML4W theme for Qt 6 | Same as Debian | Same as Debian |
 | Timeshift and zram | Timeshift module | Native packages. Timeshift includes `btrfs-progs` on Btrfs root filesystems. | Same as Debian | Same as Debian |
@@ -86,13 +86,13 @@ Preview the theme with
 The theme takes effect at the next SDDM login. The theme stage does not
 switch or restart the display manager.
 
-## PoeDash and MateBook setup
+## PoeDeck and MateBook setup
 
-PoeDash has its own APT setup section. Battery profiles are a separate opt-in
+PoeDeck has its own APT setup section. Battery profiles are a separate opt-in
 for machines with an internal battery. The installer can use the existing
 supported power manager or install `power-profiles-daemon` when no competing
 manager is detected. The policy verifies the backend before changing profiles.
-PoeDash can still run on the workstation without the battery policy.
+PoeDeck can still run on the workstation without the battery policy.
 
 The MateBook audio section requires both the HKF-WXX product ID and exactly
 one codec with subsystem ID `0x19e53285`. Live speaker, headphone and resume

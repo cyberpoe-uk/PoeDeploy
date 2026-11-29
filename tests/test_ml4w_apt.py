@@ -26,7 +26,7 @@ class ML4WAptTests(unittest.TestCase):
         self.config = self.home / '.config'
         (self.config / 'hypr').mkdir(parents=True)
         self.lua = self.config / 'hypr/hyprland.lua'
-        self.lua.write_text('-- old configuration\n-- BEGIN POEDASH\ndofile("dashboard.lua")\n-- END POEDASH\n')
+        self.lua.write_text('-- old configuration\n-- BEGIN POEDECK\ndofile("dashboard.lua")\n-- END POEDECK\n')
         self.tools = self.root / 'tools'
         self.tools.mkdir()
         for executable in ML4W.TOOLS:
@@ -51,7 +51,7 @@ class ML4WAptTests(unittest.TestCase):
         with tarfile.open(self.archive, 'w:gz') as target:
             target.add(self.root / source_root, arcname=source_root)
 
-    def test_deploy_backs_up_config_and_keeps_poedash_hook(self):
+    def test_deploy_backs_up_config_and_keeps_poedeck_hook(self):
         hyprmod = self.config / 'hypr/hyprmod'
         profile = hyprmod / 'profiles/main'
         profile.mkdir(parents=True)

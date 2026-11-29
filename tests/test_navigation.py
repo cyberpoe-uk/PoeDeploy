@@ -99,7 +99,7 @@ ui_nav_choose() {
             local n
             read -r n < "$app_round"
             echo "$((n + 1))" > "$app_round"
-            if ((n == 0)); then echo 'PoeDash (dashboard)'; else echo 'Firefox'; fi ;;
+            if ((n == 0)); then echo 'PoeDeck (dashboard)'; else echo 'Firefox'; fi ;;
         'Review plan') echo 'Install selected sections' ;;
     esac
 }
