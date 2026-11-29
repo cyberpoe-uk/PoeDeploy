@@ -660,6 +660,29 @@ poedeploy_apt_prepare_selection() {
     poedeploy_apt_validate_transaction "${transaction[@]}"
 }
 
+poedeploy_apt_enable_xfce_tap_to_click() {
+    local event name safe_name property desktop="${XDG_CURRENT_DESKTOP:-}"
+    [[ "${XDG_SESSION_TYPE:-}" == x11 && ":${desktop,,}:" == *:xfce:* ]] || return 0
+    command -v xfconf-query >/dev/null && command -v udevadm >/dev/null || return 0
+
+    for event in /sys/class/input/event*; do
+        [[ -r "$event/device/name" ]] || continue
+        udevadm info --query=property --path="$event" 2>/dev/null |
+            grep -Fx 'ID_INPUT_TOUCHPAD=1' >/dev/null || continue
+        IFS= read -r name <"$event/device/name" || continue
+        # Match XFCE’s device key and X Input property naming.
+        safe_name=$(printf '%s' "$name" | LC_ALL=C tr ' ' '_' | LC_ALL=C tr -cd 'a-zA-Z0-9_-')
+        [[ -n "$safe_name" ]] || continue
+        property="/$safe_name/Properties/libinput_Tapping_Enabled"
+        xfconf-query -c pointers -p "$property" >/dev/null 2>&1 && continue
+        if xfconf-query -c pointers -p "$property" -n -t int -s 1; then
+            info "Enabled tap-to-click for $name."
+        else
+            warning "Could not enable tap-to-click for $name."
+        fi
+    done
+}
+
 poedeploy_apt_stage() {
     local module="$1" package status
     local -a packages
@@ -729,6 +752,7 @@ poedeploy_apt_stage() {
             (( ${#packages[@]} )) || return 1
             poedeploy_package_install "${packages[@]}" || return 1
             case "$module" in
+                base) poedeploy_apt_enable_xfce_tap_to_click ;;
                 timeshift) info 'Open Timeshift to choose a snapshot filesystem and mode.' ;;
                 gpu) info 'Mesa packages are installed. Kernel drivers and firmware remain managed by your distribution.' ;;
                 network) info 'Review NetworkManager connections before moving interfaces from an existing network service.' ;;
