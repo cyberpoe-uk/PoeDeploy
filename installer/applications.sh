@@ -6,7 +6,10 @@ install_poedeck_from_repository() (
     if [[ -z "${POEDECK_CHECKOUT_DIR:-}" ]]; then
         trap poedeck_checkout_cleanup EXIT
     fi
-    poedeck_install_latest "$@"
+    poedeck_install_latest "$@" || return 1
+    if [[ " $* " != *' --dry-run '* && -d "${XDG_CONFIG_HOME:-$HOME/.config}/poedash" ]]; then
+        python3 "$SCRIPT_DIR/installer/retire-poedash.py"
+    fi
 )
 
 poedeploy_poedeck_selected() {
@@ -63,6 +66,10 @@ validate_dashboard_update_target() {
     local selected
     [[ -f "$selected_file" ]] || return 0
     selected=$(< "$selected_file")
+    if [[ "$selected" == poedash && "$requested" == poedeck &&
+          -f "${XDG_CONFIG_HOME:-$HOME/.config}/poedash/install.json" ]]; then
+        return 0
+    fi
     if [[ "$selected" != "$requested" ]]; then
         warning 'A different dashboard is selected. Follow the PoeDeck migration guide before refreshing.'
         return 1

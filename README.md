@@ -208,7 +208,9 @@ uses that same checkout for dependency planning and installation.
 
 See PoeDeck's [installation and manual migration guide](https://github.com/cyberpoe-uk/PoeDeck#readme)
 and [feature guide](https://github.com/cyberpoe-uk/PoeDeck/blob/main/FEATURES.md).
-Follow the manual migration guide before replacing an existing dashboard.
+When PoeDeck installs successfully, PoeDeploy disables and removes the managed
+legacy PoeDash installation. Its settings, state and cache are archived under
+`~/.local/state/poedeploy/retired-dashboards/` or the corresponding XDG state directory.
 PoeDeck’s standalone updater follows its own release policy.
 
 To verify the latest PoeDeck commit without executing its installer:
