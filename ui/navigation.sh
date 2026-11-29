@@ -125,12 +125,22 @@ ui_nav_prompt() {
 
 interactive_plan() {
     local screen=welcome previous=sections selection status module label defaults name summary
-    local -a options=()
+    local -a options=() welcome_options=('Choose sections' 'Full setup' 'Exit')
+    if [[ "${POE_BACKEND:-pacman}" == apt ]]; then
+        welcome_options=('Choose sections' 'Full setup' 'Availability details' 'Exit')
+    fi
     while true; do
         case "$screen" in
             welcome)
-                if selection=$(printf '%s\n' 'Choose sections' 'Full setup' 'Exit' | ui_nav_choose 'Welcome'); then
+                if selection=$(printf '%s\n' "${welcome_options[@]}" | ui_nav_choose 'Welcome'); then
                     case "$selection" in
+                        'Availability details')
+                            if selection=$(printf '%s\n' "${APT_UNAVAILABLE[@]}" | ui_nav_choose 'Unavailable components'); then
+                                continue
+                            else
+                                status=$?
+                                [[ "$status" != 130 ]] || return 130
+                            fi ;;
                         'Choose sections') RUN_MODE=selected; screen=sections ;;
                         'Full setup')
                             RUN_MODE=full; SELECTED_SETUP_MODULES=()
@@ -139,10 +149,25 @@ interactive_plan() {
                             if ! matebook_audio_product_matches || ! matebook_audio_subsystem_matches; then
                                 unset 'SELECTED_SETUP_MODULES[matebook_audio]'
                             fi
-                            screen=applications ;;
+                            if [[ "${POE_BACKEND:-pacman}" == apt ]]; then
+                                screen=apt_full_scope
+                            else
+                                screen=applications
+                            fi ;;
                         *) return 1 ;;
                     esac
                 else status=$?; [[ "$status" != 130 ]] || return 130; [[ "$status" != 126 ]] || continue; return 1; fi
+                ;;
+            apt_full_scope)
+                if selection=$(printf '%s\n' 'Continue with available sections' "${APT_UNAVAILABLE[@]}" |
+                    ui_nav_choose 'Full setup: unavailable on this system' false '' \
+                    'Full setup visits compatible sections. Scroll to read what is excluded.'); then
+                    [[ "$selection" != 'Continue with available sections' ]] || screen=applications
+                else
+                    status=$?
+                    [[ "$status" != 130 ]] || return 130
+                    screen=welcome
+                fi
                 ;;
             sections)
                 options=(); defaults=''
@@ -170,6 +195,7 @@ interactive_plan() {
                     if [[ -n "$selection" ]]; then mapfile -t SELECTED_APPS <<< "$selection"; fi
                     for label in "${SELECTED_APPS[@]}"; do
                         SELECTED_PACKAGES+=("${APPLICATIONS[$label]}")
+                        [[ "${POE_BACKEND:-pacman}" != apt ]] || continue
                         case "${APPLICATIONS[$label]}" in
                             proton-vpn-gtk-app) SELECTED_PACKAGES+=(networkmanager gnome-keyring) ;;
                             vlc) SELECTED_PACKAGES+=(vlc-plugins-all) ;;

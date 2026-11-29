@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 
 # Static TTY renderer. It owns the alternate screen while installer output goes
-# to the log. It only redraws when state, view, or terminal dimensions change.
+# to the log. It redraws when state, live output, view, or terminal size changes.
 
 _pd_repeat() { local text="$1" count="$2" out=""; while ((count-- > 0)); do out+="$text"; done; printf '%s' "$out"; }
 _pd_clean_text() {
@@ -82,6 +82,7 @@ _pd_set_glyphs() {
 _pd_load_state() {
     local line key value
     PD_VIEW_ITEMS=()
+    PD_VIEW_LOG_OFFSET=0
     [[ -r "$PD_UI_DIR/state" ]] || return 1
     while IFS= read -r line; do
         key=${line%%=*}; value=${line#*=}
@@ -94,6 +95,7 @@ _pd_load_state() {
             stage_name) PD_VIEW_STAGE="$value" ;;
             operation) PD_VIEW_OPERATION="$value" ;;
             log) PD_VIEW_LOG="$value" ;;
+            log_offset) PD_VIEW_LOG_OFFSET="$value" ;;
             item) PD_VIEW_ITEMS+=("$value") ;;
         esac
     done <"$PD_UI_DIR/state"
@@ -113,15 +115,28 @@ _pd_compact_frame() {
     printf '\033[J'
 }
 
+_pd_recent_stage_output() {
+    local count="$1" size offset
+    [[ "${PD_VIEW_CURRENT:-0}" != 0 && -r "${PD_VIEW_LOG:-}" ]] || return 0
+    size=$(stat -c '%s' -- "$PD_VIEW_LOG") || return 0
+    offset=$PD_VIEW_LOG_OFFSET
+    ((size > offset)) || return 0
+    if ((size - offset > 8192)); then offset=$((size - 8192)); fi
+    tail -c "+$((offset + 1))" -- "$PD_VIEW_LOG" |
+        tr '\r' '\n' | awk 'NF' | tail -n "$count"
+}
+
 _pd_dashboard_frame() {
     _pd_load_state || return 0
-    local cols lines width inner percent filled empty bar i item status label marker
+    local cols lines width inner percent filled empty bar i item status label marker output_rows=0 line
+    local -a latest=()
     _pd_terminal_size
     cols="$PD_TERM_COLS"; lines="$PD_TERM_ROWS"
     if ((cols < 32 || lines < 15)); then
+        if ((lines >= 5)); then mapfile -t latest < <(_pd_recent_stage_output 1); fi
         percent=0; ((PD_VIEW_TOTAL == 0)) || percent=$((PD_VIEW_COMPLETED * 100 / PD_VIEW_TOTAL))
         _pd_compact_frame "$cols" "$lines" "POEDEPLOY $percent%" \
-            "Stage: ${PD_VIEW_STAGE:-Preparing}" "Current: ${PD_VIEW_OPERATION:-Preparing installation}" '[L] Log  [Q] Abort'
+            "Stage: ${PD_VIEW_STAGE:-Preparing}" "Current: ${PD_VIEW_OPERATION:-Preparing installation}" '[L] Log  [Q] Abort' "${latest[@]}"
         return 0
     fi
     width=$((cols - 1)); ((width > 72)) && width=72; ((width < 24)) && width=24
@@ -131,7 +146,7 @@ _pd_dashboard_frame() {
     bar="$(_pd_repeat "$PD_BAR_FULL" "$filled")$(_pd_repeat "$PD_BAR_EMPTY" "$empty")  ${percent}%"
 
     printf '\033[H%s%s%s\033[K\r\n' "$PD_BORDER_TOP_LEFT" "$(_pd_repeat "$PD_BORDER_HORIZONTAL" "$((width - 2))")" "$PD_BORDER_TOP_RIGHT"
-    _pd_row "POEDEPLOY  $PD_SEPARATOR  Arch Linux installer" "$inner" "${BLUE:-}${UI_BOLD:-}"
+    _pd_row "POEDEPLOY  $PD_SEPARATOR  ${POE_OS_NAME:-Arch Linux} installer" "$inner" "${BLUE:-}${UI_BOLD:-}"
     _pd_row "" "$inner"
     _pd_row "$bar" "$inner" "${BLUE:-}"
     _pd_row "Step ${PD_VIEW_CURRENT:-0} of ${PD_VIEW_TOTAL:-0}  $PD_SEPARATOR  ${PD_VIEW_COMPLETED:-0} completed" "$inner"
@@ -139,7 +154,21 @@ _pd_dashboard_frame() {
     _pd_row "Current: ${PD_VIEW_OPERATION:-Preparing installation}" "$inner"
     _pd_row "" "$inner"
 
-    local available=$((lines - 14))
+    if ((lines >= 19)); then
+        mapfile -t latest < <(_pd_recent_stage_output 3)
+        if (( ${#latest[@]} )); then
+            _pd_row 'Latest command output' "$inner" "${UI_BOLD:-}"
+            for line in "${latest[@]}"; do _pd_row "$line" "$inner"; done
+            output_rows=$((1 + ${#latest[@]}))
+        fi
+    elif ((lines >= 16)); then
+        mapfile -t latest < <(_pd_recent_stage_output 1)
+        if (( ${#latest[@]} )); then
+            _pd_row "${latest[0]}" "$inner"
+            output_rows=1
+        fi
+    fi
+    local available=$((lines - 14 - output_rows))
     local start=0
     if ((PD_VIEW_CURRENT > available)); then start=$((PD_VIEW_CURRENT - available)); fi
     for ((i = start; i < ${#PD_VIEW_ITEMS[@]} && i < start + available; i++)); do
@@ -231,7 +260,7 @@ _pd_dashboard_loop() {
             fingerprint=""
         fi
         _pd_terminal_size
-        next="$(stat -c '%y:%s' "$PD_UI_DIR/state" 2>/dev/null):$PD_TERM_COLS:$PD_TERM_ROWS:$view"
+        next="$(stat -c '%y:%s' "$PD_UI_DIR/state" "${POEDEPLOY_LOG:-}" 2>/dev/null):$PD_TERM_COLS:$PD_TERM_ROWS:$view"
         if [[ "$next" != "$fingerprint" || "$view" == log ]]; then
             if [[ "$view" == log ]]; then _pd_log_draw; else _pd_dashboard_draw; fi
             fingerprint="$next"

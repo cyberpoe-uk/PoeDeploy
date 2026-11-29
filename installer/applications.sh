@@ -16,9 +16,12 @@ install_bundled_dashboard_application() {
         FAILED_PACKAGES+=("$name")
         return 0
     fi
-    local files_only=false option
+    local files_only=false non_interactive=false option status=0
     for option in "$@"; do
-        case "$option" in --skip-deps|--skip-packages|--update-dashboard) files_only=true ;; esac
+        case "$option" in
+            --skip-deps|--skip-packages|--update-dashboard) files_only=true ;;
+            --non-interactive) non_interactive=true ;;
+        esac
     done
     if [[ "$files_only" == true ]]; then
         if ! command -v python3 >/dev/null 2>&1; then
@@ -29,7 +32,16 @@ install_bundled_dashboard_application() {
     else
         ensure_command_dependencies python3:python
     fi
-    if ui_run_interactive bash "$source_dir/install.sh" "$@"; then
+    if [[ "${POE_BACKEND:-pacman}" == apt && "$files_only" == true && "$non_interactive" == true ]]; then
+        if [[ -n "${POEDEPLOY_LOG:-}" && ( "${PD_UI_ACTIVE:-false}" != true || "${PD_TERMINAL_OWNED:-false}" == true ) ]]; then
+            bash "$source_dir/install.sh" "$@" 2>&1 | tee -a -- "$POEDEPLOY_LOG" || status=$?
+        else
+            bash "$source_dir/install.sh" "$@" || status=$?
+        fi
+    else
+        ui_run_interactive bash "$source_dir/install.sh" "$@" || status=$?
+    fi
+    if ((status == 0)); then
         INSTALLED_PACKAGES+=("$name")
         success "$name installed successfully from the PoeDeploy bundle."
     else

@@ -26,6 +26,32 @@ interactive_plan
 [[ ${#SELECTED_SETUP_MODULES[@]} == $((${#SETUP_MODULE_IDS[@]} - 1)) ]]
 ''')
 
+    def test_apt_full_setup_discloses_excluded_sections_before_review(self):
+        self.check(r'''
+POE_BACKEND=apt
+SETUP_MODULE_IDS=(timeshift)
+APT_UNAVAILABLE=('ML4W is skipped on APT.')
+scope_shown=$(mktemp)
+ui_nav_choose() {
+    local options
+    options=$(cat)
+    case "$1" in
+        Welcome) echo 'Full setup' ;;
+        'Full setup: unavailable on this system')
+            [[ "$options" == *'ML4W is skipped on APT.'* ]] || exit 91
+            printf yes > "$scope_shown"
+            echo 'Continue with available sections' ;;
+        'Review plan')
+            [[ $(< "$scope_shown") == yes ]] || exit 92
+            echo 'Install selected sections' ;;
+        *) exit 93 ;;
+    esac
+}
+interactive_plan
+[[ "${SELECTED_SETUP_MODULES[timeshift]}" == true ]]
+[[ -z "${SELECTED_SETUP_MODULES[ml4w]:-}" ]]
+''')
+
     def test_matching_huawei_is_in_full_plan_but_still_requires_its_runtime_opt_in(self):
         self.check(r'''
 matebook_audio_product_matches() { return 0; }

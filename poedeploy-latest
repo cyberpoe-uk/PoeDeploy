@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 
-# Stable PoeDeploy setup; dashboard refreshes track the maintained main branch.
+# Arch stable setup and APT development preview.
 
 set -Eeuo pipefail
 
@@ -32,8 +32,8 @@ ensure_git_dependency() {
     info "Git is needed to download the latest tagged PoeDeploy release."
     info "This prerequisite installs Git with pacman before the setup menu opens."
     info "sudo may request your password. Setup sections will be confirmed separately."
-    if ! read -rp "Install Git and continue? [y/N]: " answer ||
-        [[ ! "$answer" =~ ^([Yy]|[Yy][Ee][Ss])$ ]]; then
+    if ! read -rp "Install Git and continue? [Y/n]: " answer ||
+        [[ -n "$answer" && ! "$answer" =~ ^([Yy]|[Yy][Ee][Ss])$ ]]; then
         info "Bootstrap cancelled. Git was not installed."
         return 1
     fi
@@ -56,31 +56,61 @@ ensure_git_dependency() {
     sudo pacman -S --needed --noconfirm git || die "Git installation failed. https://github.com/cyberpoe-uk/PoeDeploy/issues"
 }
 
-main() {
-trap cleanup EXIT
-
-info "Starting PoeDeploy setup..."
-    if [[ "${1:-}" == --install-dashboard ]]; then
-        case "${2:-}" in
-            poedash) ;;
-            *) die '--install-dashboard requires poedash.' ;;
-        esac
-        info "This launcher downloads the latest PoeDeploy main branch for dashboard updates."
+# Track main for the APT preview until it is part of a stable tag.
+# The archive path needs no package-manager transaction to bootstrap Git.
+launch_apt_preview() {
+    local prerequisite source_dir ref=main
+    for prerequisite in curl tar apt-get apt-cache dpkg-query; do
+        command -v "$prerequisite" >/dev/null ||
+            die "$prerequisite is required for the APT preview. https://github.com/cyberpoe-uk/PoeDeploy/issues"
+    done
+    TEMP_DIR=$(mktemp -d -t poedeploy-installer-XXXXXX)
+    source_dir=$TEMP_DIR/source
+    mkdir "$source_dir"
+    info "Downloading PoeDeploy $ref..."
+    curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+        --connect-timeout 15 --max-time 180 --retry 2 \
+        "https://codeload.github.com/cyberpoe-uk/PoeDeploy/tar.gz/refs/heads/$ref" \
+        --output "$TEMP_DIR/source.tar.gz"
+    tar -xzf "$TEMP_DIR/source.tar.gz" -C "$source_dir" --strip-components=1 --no-same-owner
+    if [[ ! -t 0 ]] && (: </dev/tty) 2>/dev/null; then
+        bash "$source_dir/poedeploy.sh" "$@" </dev/tty
     else
-        info "This launcher downloads the latest stable release, then opens its setup menu."
+        bash "$source_dir/poedeploy.sh" "$@"
+    fi
+}
+
+main() {
+    trap cleanup EXIT
+
+    info "Starting PoeDeploy setup..."
+    local ID='' PRETTY_NAME='' VERSION_ID='' backend=unsupported os_release=/etc/os-release
+    [[ -r "$os_release" ]] || os_release=/usr/lib/os-release
+    [[ ! -r "$os_release" ]] || . "$os_release"
+    if [[ -f /etc/arch-release || "$ID" == arch ]] && command -v pacman >/dev/null; then
+        backend=pacman
+    elif [[ "$ID" =~ ^(debian|kali|ubuntu)$ ]]; then
+        backend=apt
+    fi
+    [[ "$backend" != unsupported ]] ||
+        die "Unsupported distribution (${PRETTY_NAME:-${ID:-unknown}}, version ${VERSION_ID:-unknown}). Request support: https://github.com/cyberpoe-uk/PoeDeploy/issues"
+
+    if [[ "${1:-}" == --install-dashboard && "${2:-}" != poedash ]]; then
+        die '--install-dashboard requires poedash.'
+    fi
+    if [[ "$backend" == apt ]]; then
+        case "${1:-}" in
+            --plan|--preview|--help) launch_apt_preview "$@"; return $? ;;
+        esac
     fi
 
-if [[ ! -f /etc/arch-release ]] || ! command -v pacman >/dev/null 2>&1; then
-    die "The stable launcher currently supports Arch Linux only. Request distribution support or report issues: https://github.com/cyberpoe-uk/PoeDeploy/issues"
-fi
+    [[ $EUID != 0 ]] || die "Run this bootstrapper as a regular user. PoeDeploy will request sudo when needed."
+    command -v sudo >/dev/null || die "sudo is required to install PoeDeploy dependencies."
 
-if [[ $EUID -eq 0 ]]; then
-    die "Run this bootstrapper as a regular user. PoeDeploy will request sudo when needed."
-fi
-
-if ! command -v sudo >/dev/null 2>&1; then
-    die "sudo is required to install PoeDeploy dependencies."
-fi
+    if [[ "$backend" == apt ]]; then
+        launch_apt_preview "$@"
+        return $?
+    fi
 
     ensure_git_dependency || return 0
 

@@ -128,7 +128,7 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" 2>/dev/null && pwd || tr
 for poedeploy_component in \
     ui/logger.sh ui/progress.sh ui/keyboard.sh ui/dashboard.sh ui/navigation.sh \
     installer/applications.sh installer/tailscale.sh installer/fingerprint.sh installer/matebook-audio.sh \
-    installer/distribution.sh installer/repositories.sh; do
+    installer/distribution.sh installer/repositories.sh installer/packages.sh installer/ml4w-apt.sh installer/sddm-theme-apt.sh installer/debian.sh; do
     if [[ ! -r "$SCRIPT_DIR/$poedeploy_component" ]]; then
         printf '[ERROR] PoeDeploy component is missing: %s\n' "$poedeploy_component" >&2
         exit 1
@@ -167,12 +167,15 @@ load_version() {
 # ------------------------------------------------------------
 
 initialise_ui() {
+    local rows
     UI_WIDTH=80
     UI_BOLD=''
     UI_DIM=''
     GREEN='' YELLOW='' RED='' BLUE='' CYAN='' NC=''
     if [[ -t 1 && "${TERM:-dumb}" != dumb ]]; then
-        UI_WIDTH=$(tput cols 2>/dev/null) || UI_WIDTH=80
+        if ! read -r rows UI_WIDTH < <(stty size 2>/dev/null </dev/tty); then
+            UI_WIDTH=$(tput cols 2>/dev/null) || UI_WIDTH=80
+        fi
         [[ "$UI_WIDTH" =~ ^[0-9]+$ ]] || UI_WIDTH=80
         if [[ -z "${NO_COLOR:-}" ]]; then
             BLUE=$'\033[38;2;0;79;254m'
@@ -314,14 +317,14 @@ show_header() {
         printf 'PoeDeploy\n'
     fi
     printf '%s\nVersion: %s\n' "$NC" "$SCRIPT_VERSION"
-    printf '%bArch Linux setup and configuration%b\n' "$UI_DIM" "$NC"
+    printf '%b%s setup and configuration%b\n' "$UI_DIM" "${POE_OS_NAME:-Arch Linux}" "$NC"
     ui_rule
     printf '\n'
 }
 
 confirm_start() {
 
-    warning "This script will make changes to your Arch Linux system."
+    warning "This script will make changes to your ${POE_OS_NAME:-Arch Linux} system."
 
     warning "It may install packages, drivers and system services."
 
@@ -624,11 +627,7 @@ ensure_command_dependencies() {
     done
     if ((${#missing[@]} > 0)); then
         info "Installing missing dependencies for this section: ${missing[*]}"
-        if [[ "${POE_BACKEND:-}" == pacman && "${POE_REPO_PREFLIGHT_DONE:-false}" != true ]]; then
-            poedeploy_pacman_preflight "${missing[@]}" || return 1
-        fi
-        wait_for_pacman_lock
-        sudo pacman -S --needed --noconfirm "${missing[@]}"
+        poedeploy_package_install "${missing[@]}"
     fi
 }
 
@@ -642,7 +641,7 @@ check_arch() {
 
     info "Checking operating system..."
 
-    if [[ ! -f /etc/arch-release ]]; then
+    if [[ "${POE_OS_ID:-}" != arch && ! -f /etc/arch-release ]]; then
 
         die "This script can only be run on Arch Linux."
 
@@ -1035,9 +1034,19 @@ detect_bootloader() {
         # The full status report also inspects boot entries and UKIs. It is not
         # needed to identify the loader and can fail independently of booting.
         if loader_path=$(run_boot_verification_check "Locating the active bootloader" bootctl --print-loader-path) &&
-           [[ "$loader_path" == /* ]] && is_systemd_boot_binary "$loader_path"; then
+           [[ "$loader_path" == /* ]]; then
 
-            BOOTLOADER="systemd-boot"
+            if is_systemd_boot_binary "$loader_path"; then
+                BOOTLOADER="systemd-boot"
+            elif [[ "${loader_path##*/}" =~ ^grub(x64|ia32|aa64)?\.efi$ ]]; then
+                BOOTLOADER="GRUB"
+            elif [[ "${loader_path##*/}" =~ ^shim(x64|ia32|aa64)?\.efi$ ]]; then
+                if [[ -f /boot/grub/grub.cfg || -f /etc/default/grub ]]; then
+                    BOOTLOADER="GRUB"
+                else
+                    BOOTLOADER="shim"
+                fi
+            fi
 
         fi
 
@@ -1443,7 +1452,8 @@ setup_uki() {
         return 0
     fi
 
-    if ! sudo mkdir -p "${UKI_BOOT_ROOT}/EFI/Linux"; then
+    if [[ "$(sudo realpath -m -- "${UKI_BOOT_ROOT}/EFI/Linux")" != "${UKI_BOOT_ROOT}/EFI/Linux" ]] ||
+       ! sudo mkdir -p "${UKI_BOOT_ROOT}/EFI/Linux"; then
         restore_failed_uki_setup "$backup_dir" "$cmdline_existed"
         rm -rf "$backup_dir"
         UKI_ACTION="could not create EFI/Linux"
@@ -1481,7 +1491,7 @@ setup_uki() {
         kernel_name="${kernel_name//[^[:alnum:]._-]/-}"
         uki_path="${UKI_BOOT_ROOT}/EFI/Linux/poedeploy-${kernel_name}.efi"
 
-        if [[ -e "$uki_path" ]]; then
+        if sudo test -e "$uki_path" || sudo test -L "$uki_path"; then
             warning "A file already exists at the planned UKI path. Keeping it: $uki_path"
             continue
         fi
@@ -1663,7 +1673,7 @@ install_plymouth() {
 
     info "Checking Plymouth..."
 
-    if pacman -Q plymouth &>/dev/null; then
+    if poedeploy_package_installed plymouth; then
 
         success "Plymouth is already installed."
 
@@ -2316,6 +2326,14 @@ verify_secure_boot_after_uki_rebuild() {
     success "UKI and identified boot loader signatures verified. Existing keys were not changed."
 }
 
+# A shared fallback pathname and a systemd marker do not establish ownership.
+# Restrict repair to files already registered in this installation's sbctl DB.
+poedeploy_registered_efi_file() {
+    local report
+    report=$(run_boot_verification_check "Checking local sbctl registration" sbctl --json list-files) || return 1
+    jq -e --arg path "$1" 'any(.[]; .file == $path and .output_file == $path)' <<< "$report" >/dev/null
+}
+
 verify_active_secure_boot_chain() {
     SECURE_BOOT_VERIFY_STATUS="verification failed"
     SECURE_BOOT_OTHER_FILES_WARNING=false
@@ -2405,6 +2423,11 @@ verify_active_secure_boot_chain() {
         if sbctl_report_has_signature "$fallback_report" "$path"; then
             success "Fallback bootloader is signed:"
         elif jq -e '.[0].is_signed == 0' <<< "$fallback_report" >/dev/null; then
+            if ! poedeploy_registered_efi_file "$path"; then
+                SECURE_BOOT_OTHER_FILES_WARNING=true
+                warning "Unsigned shared fallback has no local sbctl registration: $path"
+                continue
+            fi
             info "Signing and registering the systemd-boot fallback with the existing key:"
             printf '       %s\n' "$path"
             if sudo sbctl sign -s "$path" &&
@@ -2830,7 +2853,7 @@ check_timeshift() {
 
     echo
 
-    if pacman -Q timeshift &>/dev/null; then
+    if poedeploy_package_installed timeshift; then
 
         success "Timeshift is already installed."
 
@@ -2888,13 +2911,13 @@ NFS_ACTION="not selected"
 check_graphical_environment() {
     info "Checking graphical environment..."
 
-    if pacman -Q hyprland &>/dev/null; then
+    if poedeploy_package_installed hyprland; then
         HYPRLAND_STATUS="installed"
     else
         HYPRLAND_STATUS="not installed"
     fi
 
-    if pacman -Q sddm &>/dev/null; then
+    if poedeploy_package_installed sddm; then
         if systemctl is-enabled --quiet sddm; then
             SDDM_STATUS="enabled for next boot"
         else
@@ -2940,7 +2963,7 @@ format_status_change() {
 
 show_summary() {
     ui_heading "Your system"
-    summary_row "OS" "Arch Linux"
+    summary_row "OS" "${POE_OS_NAME:-Arch Linux} (${POE_OS_VERSION:-rolling})"
     summary_row "Version" "$SCRIPT_VERSION"
     summary_row "GPU" "$GPU_VENDOR"
     summary_row "GPU model" "$GPU_MODEL"
@@ -2948,17 +2971,19 @@ show_summary() {
     summary_row "UKI" "$UKI_STATUS"
     summary_row "Root filesystem" "$ROOT_FILESYSTEM"
     echo
-    if command -v yay &>/dev/null; then
-        summary_row "yay" "installed"
-    else
-        summary_row "yay" "missing"
+    if [[ "${POE_BACKEND:-pacman}" == pacman ]]; then
+        if command -v yay &>/dev/null; then
+            summary_row "yay" "installed"
+        else
+            summary_row "yay" "missing"
+        fi
     fi
-    if pacman -Q plymouth &>/dev/null; then
+    if poedeploy_package_installed plymouth; then
         summary_row "Plymouth" "installed"
     else
         summary_row "Plymouth" "missing"
     fi
-    if pacman -Q timeshift &>/dev/null; then
+    if poedeploy_package_installed timeshift; then
         summary_row "Timeshift" "installed"
     else
         summary_row "Timeshift" "not installed"
@@ -3028,8 +3053,8 @@ install_ml4w() {
 
 choose_sddm_setup() {
     local answer
-    ui_prompt answer "Install and configure SDDM graphical login? [Y/n]: " || { SDDM_ACTION="cancelled"; return 0; }
-    if [[ -n "$answer" && ! "$answer" =~ ^[Yy]$ ]]; then
+    ui_prompt answer "Install and configure SDDM graphical login? [y/N]: " || { SDDM_ACTION="cancelled"; return 0; }
+    if [[ ! "$answer" =~ ^([Yy]|[Yy][Ee][Ss])$ ]]; then
         CONFIGURE_ML4W_SDDM=false
         SDDM_ACTION="skipped"
         return 0
@@ -3060,7 +3085,7 @@ setup_sddm() {
 
     ui_heading "Login screen (SDDM)"
 
-    if pacman -Q sddm &>/dev/null; then
+    if poedeploy_package_installed sddm; then
         success "SDDM is already installed."
     else
         info "Installing SDDM and required Qt components..."
@@ -3879,6 +3904,8 @@ setup_smb_share() { setup_network_share SMB; }
 setup_nfs_share() { setup_network_share NFS; }
 
 configure_network_shares() {
+    local nfs_package=nfs-utils
+    [[ "${POE_BACKEND:-pacman}" != apt ]] || nfs_package=nfs-common
     ui_heading "Network shares"
 
     echo "Choose which network shares to configure:"
@@ -3911,13 +3938,13 @@ configure_network_shares() {
                 return 0
                 ;;
             2)
-                ensure_command_dependencies mount.nfs:nfs-utils findmnt:util-linux timeout:coreutils
+                ensure_command_dependencies "mount.nfs:$nfs_package" findmnt:util-linux timeout:coreutils
                 setup_nfs_share
                 NETWORK_SHARES_ACTION="completed"
                 return 0
                 ;;
             3)
-                ensure_command_dependencies mount.cifs:cifs-utils mount.nfs:nfs-utils findmnt:util-linux timeout:coreutils
+                ensure_command_dependencies mount.cifs:cifs-utils "mount.nfs:$nfs_package" findmnt:util-linux timeout:coreutils
                 setup_smb_share
                 setup_nfs_share
                 NETWORK_SHARES_ACTION="completed"
@@ -4212,35 +4239,27 @@ setup_secure_boot() {
 
     local efi_files=()
     local -A seen_efi_files=()
-    local search_root efi_file
-    local identified_loaders
+    local efi_file active_loader esp
 
-    if ! identified_loaders=$(get_systemd_boot_files); then
-        warning "Secure Boot signing stopped: systemd-boot files could not be identified."
+    if ! active_loader=$(run_boot_verification_check "Locating the active bootloader" bootctl --print-loader-path) ||
+       ! esp=$(run_boot_verification_check "Locating the EFI partition" bootctl --print-esp-path) ||
+       [[ "$esp" != /* || "$active_loader" != "${esp%/}"/EFI/* ]] ||
+       [[ "$(sudo realpath -e -- "$active_loader")" != "$active_loader" ]] ||
+       ! is_systemd_boot_binary "$active_loader"; then
+        warning "Secure Boot signing stopped: the active systemd-boot loader could not be identified."
         SECURE_BOOT_ACTION="boot loader discovery failed"
         return 1
     fi
+    efi_files+=("$active_loader")
+    seen_efi_files["$active_loader"]=1
+
     while IFS= read -r efi_file; do
-        [[ -n "$efi_file" ]] || continue
-        efi_files+=("$efi_file")
-        seen_efi_files["$efi_file"]=1
-    done <<< "$identified_loaders"
-
-    for search_root in /boot /efi; do
-        [[ -d "$search_root" ]] || continue
-
-        while IFS= read -r efi_file; do
-            if [[ -n "$efi_file" && ! -v "seen_efi_files[$efi_file]" ]]; then
-                efi_files+=("$efi_file")
-                seen_efi_files["$efi_file"]=1
-            fi
-        done < <(
-            sudo find "$search_root" -type f \( \
-                -ipath '*/EFI/Linux/*.efi' -o \
-                -ipath '*/EFI/systemd/systemd-boot*.efi' \
-            \) -print 2>/dev/null
-        )
-    done
+        if [[ "$efi_file" == */EFI/Linux/*.efi && ! -v "seen_efi_files[$efi_file]" ]] &&
+           [[ "$(sudo realpath -e -- "$efi_file")" == "$efi_file" ]]; then
+            efi_files+=("$efi_file")
+            seen_efi_files["$efi_file"]=1
+        fi
+    done < <(get_configured_uki_paths)
 
     while IFS= read -r efi_file; do
         if [[ -n "$efi_file" && ! -v "seen_efi_files[$efi_file]" ]]; then
@@ -4263,7 +4282,7 @@ setup_secure_boot() {
     for efi_file in "${efi_files[@]}"; do
         info "Registering and signing: $efi_file"
 
-        if ! sudo sbctl sign -s "$efi_file"; then
+        if ! sudo sbctl sign -s -o "$efi_file" "$efi_file"; then
             warning "Failed to sign: $efi_file"
             signing_failed=true
         fi
@@ -4330,22 +4349,24 @@ show_final_summary() {
     summary_row "Root filesystem" "$ROOT_FILESYSTEM"
     echo
 
-    if pacman -Q plymouth &>/dev/null; then
+    if poedeploy_package_installed plymouth; then
         summary_row "Plymouth" "${GREEN}installed${NC}"
     else
         summary_row "Plymouth" "${RED}not installed${NC}"
     fi
 
-    if pacman -Q timeshift &>/dev/null; then
+    if poedeploy_package_installed timeshift; then
         summary_row "Timeshift" "${GREEN}installed${NC}"
     else
         summary_row "Timeshift" "${YELLOW}not installed${NC}"
     fi
 
-    if command -v yay &>/dev/null; then
-        summary_row "yay" "${GREEN}installed${NC}"
-    else
-        summary_row "yay" "${RED}not installed${NC}"
+    if [[ "${POE_BACKEND:-pacman}" == pacman ]]; then
+        if command -v yay &>/dev/null; then
+            summary_row "yay" "${GREEN}installed${NC}"
+        else
+            summary_row "yay" "${RED}not installed${NC}"
+        fi
     fi
 
     summary_row "Hyprland" "$(format_status_change "$HYPRLAND_STATUS" "$HYPRLAND_INITIAL_STATUS")"
@@ -4401,6 +4422,10 @@ show_secure_boot_next_steps() {
 # ============================================================
 
 run_setup_module() {
+    if [[ "${POE_BACKEND:-pacman}" == apt ]]; then
+        poedeploy_apt_stage "$1"
+        return $?
+    fi
     case "$1" in
         update) update_system ;;
         yay) wait_for_pacman_lock; install_yay ;;
@@ -4467,7 +4492,7 @@ pd_save_child_state() {
 setup_module_needs_terminal() {
     # Keep every menu's context and confirmations together. Package-only stages
     # remain on the dashboard; their sudo and external tools use the same handoff.
-    case "$1" in plymouth|uki|ml4w|sddm|fingerprint|browser|shares|matebook_audio|secure_boot) return 0 ;; *) return 1 ;; esac
+    case "$1" in plymouth|uki|ml4w|sddm|sddm_theme|fingerprint|browser|shares|matebook_audio|poedash_power|secure_boot|nvidia) return 0 ;; *) return 1 ;; esac
 }
 
 run_dashboard_stage() {
@@ -4545,7 +4570,12 @@ run_selected_setup_modules() {
 
 preview_interface() {
     local SCRIPT_VERSION="$SCRIPT_VERSION" RUN_MODE=selected
-    local -A SELECTED_SETUP_MODULES=([plymouth]=true [applications]=true [shares]=true)
+    local example_module=plymouth example_action='checking the installed boot theme'
+    if [[ "${POE_BACKEND:-pacman}" == apt ]]; then
+        example_module=timeshift
+        example_action='checking the Timeshift package'
+    fi
+    local -A SELECTED_SETUP_MODULES=(["$example_module"]=true [applications]=true [shares]=true)
     if [[ -f "$SCRIPT_DIR/VERSION" ]]; then
         SCRIPT_VERSION=$(tr -d '[:space:]' < "$SCRIPT_DIR/VERSION")
     fi
@@ -4558,8 +4588,8 @@ preview_interface() {
         '  2. Full setup (Go through all setup, with optional choices.)' \
         '  3. Exit'
     show_selected_setup_modules
-    show_task_progress 1 3 'Plymouth boot theme'
-    info "Example: checking the installed boot theme."
+    show_task_progress 1 3 "${SETUP_MODULE_LABELS[$example_module]}"
+    info "Example: $example_action."
     printf '  Command output is written to the PoeDeploy log during a real run.\n'
     show_task_progress 2 3 'Optional applications'
     info "Example: installing an application you selected."
@@ -4570,69 +4600,7 @@ preview_interface() {
     printf '  Preview finished. Your system has not been changed.\n\n'
 }
 
-main() {
-    if [[ "${1:-}" == --install-dashboard ]]; then
-        [[ -n "${2:-}" ]] || die "--install-dashboard requires poedash."
-        load_version
-        check_not_root
-        check_arch
-        validate_dashboard_update_target "$2" || return $?
-        pd_logger_init
-        local dashboard_failures=${#FAILED_PACKAGES[@]}
-        case "$2" in
-            poedash)
-                install_bundled_dashboard_application "PoeDash update" poedash --skip-deps --non-interactive
-                ;;
-            *) die "Unknown dashboard: $2" ;;
-        esac
-        (( ${#FAILED_PACKAGES[@]} == dashboard_failures ))
-        return $?
-    fi
-    if [[ "${1:-}" == --preview ]]; then
-        preview_interface
-        return 0
-    fi
-    load_version
-    show_header
-    detect_chroot
-    check_not_root
-    check_arch
-
-    local planning_complete=false planning_status
-    if can_use_navigation_menu; then
-        if interactive_plan; then
-            planning_complete=true
-        else
-            planning_status=$?
-            info "Setup cancelled before making system changes."
-            [[ "$planning_status" != 130 ]] || return 130
-            return 0
-        fi
-    else
-        if ! choose_setup_modules; then
-            info "Setup cancelled before making system changes."
-            return 0
-        fi
-        show_selected_setup_modules
-        confirm_start
-    fi
-
-    # Read-only assessment: no packages, services, splash files or presets change.
-    ui_heading "Checking your system" "These checks help PoeDeploy understand your current setup."
-    detect_gpu
-    detect_bootloader
-    detect_uki
-    detect_filesystem
-    check_graphical_environment
-    save_initial_graphical_status
-    show_summary
-
-    # Collect optional application choices before the static installation view
-    # starts, so interactive planning never competes with background tasks.
-    if [[ "$planning_complete" != true && "${SELECTED_SETUP_MODULES[applications]:-false}" == true ]]; then
-        select_applications
-    fi
-
+poedeploy_prepare_arch_repositories() {
     if [[ "$RUN_MODE" == full ]]; then
         check_internet
     fi
@@ -4666,10 +4634,124 @@ main() {
         fi
     done
     if [[ "$needs_repo_check" == true ]]; then
-        poedeploy_pacman_preflight "${repo_packages[@]}" || return 1
+        poedeploy_package_preflight "${repo_packages[@]}" || return 1
         POE_REPO_PREFLIGHT_DONE=true
     fi
-    pd_logger_init
+}
+
+main() {
+    if [[ "${1:-}" == --install-dashboard ]]; then
+        [[ -n "${2:-}" ]] || die "--install-dashboard requires poedash."
+        load_version
+        check_not_root
+        [[ "${POE_BACKEND:-pacman}" != pacman ]] || check_arch
+        validate_dashboard_update_target "$2" || return $?
+        pd_logger_init
+        local dashboard_failures=${#FAILED_PACKAGES[@]}
+        case "$2" in
+            poedash)
+                local -a flags=(--skip-deps --non-interactive)
+                if [[ "${POE_BACKEND:-pacman}" == apt ]]; then
+                    poedeploy_apt_poedash_flags
+                    flags+=("${APT_POEDASH_FLAGS[@]}")
+                fi
+                install_bundled_dashboard_application "PoeDash update" poedash "${flags[@]}"
+                ;;
+            *) die "Unknown dashboard: $2" ;;
+        esac
+        (( ${#FAILED_PACKAGES[@]} == dashboard_failures ))
+        return $?
+    fi
+    if [[ "${1:-}" == --preview ]]; then
+        preview_interface
+        return 0
+    fi
+    if [[ "${POE_BACKEND:-pacman}" == apt && "${1:-}" =~ ^(--plan|--help)$ ]]; then
+        printf 'Detected %s (%s), package manager APT.\n' "$POE_OS_NAME" "$POE_OS_VERSION"
+        printf '%s\n' 'Availability below uses the local package cache. Interactive setup refreshes it first.'
+        poedeploy_apt_profile
+        poedeploy_apt_show_capabilities
+        return 0
+    fi
+    if [[ "${POE_BACKEND:-pacman}" == apt && $# != 0 ]]; then
+        poedeploy_support_message "Unknown APT setup option: $1"
+        return 1
+    fi
+    load_version
+    show_header
+    detect_chroot
+    if [[ "${POE_BACKEND:-pacman}" == apt && ( $EUID == 0 || ! -t 0 ) ]]; then
+        poedeploy_support_message 'Run interactively as a regular user.'
+        return 1
+    fi
+    check_not_root
+    if [[ "${POE_BACKEND:-pacman}" == apt ]]; then
+        local refresh_answer
+        ui_prompt refresh_answer "Refresh APT package indexes to discover available sections? [Y/n]: " || return 1
+        [[ -z "$refresh_answer" || "$refresh_answer" =~ ^([Yy]|[Yy][Ee][Ss])$ ]] || return 0
+        pd_logger_init
+        poedeploy_package_preflight 2>&1 | tee -a "$POEDEPLOY_LOG" || return 1
+        POE_REPO_PREFLIGHT_DONE=true
+        poedeploy_apt_profile
+        if (( ! ${#SETUP_MODULE_IDS[@]} )); then
+            poedeploy_apt_show_capabilities
+            poedeploy_support_message 'No compatible setup sections were found.'
+            return 1
+        fi
+    else
+        check_arch
+    fi
+
+    local planning_complete=false planning_status
+    if can_use_navigation_menu; then
+        if interactive_plan; then
+            planning_complete=true
+        else
+            planning_status=$?
+            info "Setup cancelled before making system changes."
+            [[ "$planning_status" != 130 ]] || return 130
+            return 0
+        fi
+    else
+        if ! choose_setup_modules; then
+            info "Setup cancelled before making system changes."
+            return 0
+        fi
+        show_selected_setup_modules
+        confirm_start
+    fi
+
+    # Read-only assessment: no packages, services, splash files or presets change.
+    ui_heading "Checking your system" "These checks help PoeDeploy understand your current setup."
+    detect_gpu
+    detect_bootloader
+    if [[ "${POE_BACKEND:-pacman}" == apt ]]; then
+        UKI_STATUS='APT boot integration unavailable'
+        poedeploy_apt_show_capabilities
+    else
+        detect_uki
+    fi
+    detect_filesystem
+    check_graphical_environment
+    save_initial_graphical_status
+    show_summary
+
+    # Collect optional application choices before the static installation view
+    # starts, so interactive planning never competes with background tasks.
+    if [[ "$planning_complete" != true && "${SELECTED_SETUP_MODULES[applications]:-false}" == true ]]; then
+        if [[ "${POE_BACKEND:-pacman}" == apt ]]; then
+            poedeploy_apt_choose_applications
+        else
+            select_applications
+        fi
+    fi
+
+    if [[ "${POE_BACKEND:-pacman}" == apt ]]; then
+        poedeploy_apt_prepare_selection 2>&1 | tee -a "$POEDEPLOY_LOG" || return 1
+    else
+        poedeploy_prepare_arch_repositories || return 1
+        pd_logger_init
+    fi
     local -a selected_stage_names=()
     local module
     for module in "${SETUP_MODULE_IDS[@]}"; do
@@ -4728,13 +4810,7 @@ main() {
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
     # Keep Arch preview available for existing CI and development workflows.
     if poedeploy_detect_os; then
-        case "$POE_BACKEND" in
-            apt)
-                source "$SCRIPT_DIR/installer/debian.sh"
-                poedeploy_debian_main "$@"
-                ;;
-            pacman) main "$@" ;;
-        esac
+        main "$@"
     elif [[ "${1:-}" == --preview ]]; then
         preview_interface
     else

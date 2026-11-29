@@ -1,0 +1,79 @@
+name: Distribution regression tests
+
+on:
+  push:
+    branches: [main, feature/debian-support]
+  pull_request:
+    branches: [main, feature/debian-support]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  regression:
+    name: ${{ matrix.distribution }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - distribution: Arch
+            image: archlinux:base
+            backend: pacman
+            id: arch
+          - distribution: Debian 13
+            image: debian:13
+            backend: apt
+            id: debian
+          - distribution: Kali rolling
+            image: kalilinux/kali-rolling:latest
+            backend: apt
+            id: kali
+          - distribution: Ubuntu 24.04
+            image: ubuntu:24.04
+            backend: apt
+            id: ubuntu
+    container: ${{ matrix.image }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      EXPECTED_BACKEND: ${{ matrix.backend }}
+      EXPECTED_ID: ${{ matrix.id }}
+      DEBIAN_FRONTEND: noninteractive
+    steps:
+      - name: Install test tools in the container
+        run: |
+          if [[ "$EXPECTED_BACKEND" == pacman ]]; then
+            pacman -Syu --needed --noconfirm git python jq binutils iproute2 file procps-ng util-linux unzip
+          else
+            apt-get -o APT::Update::Error-Mode=any update
+            apt-get install -y --no-install-recommends git python3 jq binutils iproute2 file procps util-linux unzip ca-certificates
+          fi
+          # The fingerprint workflow test mocks sudo and checks only PAM file presence.
+          touch /etc/pam.d/sddm
+      - uses: actions/checkout@v4
+      - name: Test installer and dashboard
+        run: |
+          export XDG_STATE_HOME="$(mktemp -d)"
+          find installer ui apps/poedash -name '*.sh' -exec bash -n {} \;
+          bash -n poedeploy.sh
+          bash -n poedeploy-latest
+          python3 -m unittest discover -s tests -v
+          python3 -m unittest discover -s apps/poedash/tests -v
+      - name: Check real repository preflight without installing packages
+        run: |
+          set -Eeuo pipefail
+          source ./poedeploy.sh
+          poedeploy_detect_os
+          [[ "$POE_BACKEND" == "$EXPECTED_BACKEND" && "$POE_OS_ID" == "$EXPECTED_ID" ]]
+          sudo() { "$@"; }
+          if [[ "$POE_BACKEND" == apt ]]; then
+            poedeploy_package_preflight hello
+            bash poedeploy.sh --plan
+          else
+            poedeploy_package_preflight bash
+            bash poedeploy.sh --preview
+          fi

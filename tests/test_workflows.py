@@ -565,6 +565,8 @@ sbctl() { :; }
 sudo() {
     case "$*" in
         'bootctl --print-esp-path') printf '/boot\n' ;;
+        'sbctl --json list-files')
+            jq -cn --arg path "$fallback" '[{file:$path,output_file:$path,is_signed:false}]' ;;
         'test -f /boot/EFI/BOOT/BOOTX64.EFI') return 0 ;;
         'test -f /boot/EFI/BOOT/BOOTIA32.EFI'|'test -f /boot/EFI/BOOT/BOOTAA64.EFI') return 1 ;;
         'bootctl status'*) echo UNEXPECTED_STATUS >&2; return 137 ;;
@@ -769,6 +771,25 @@ verify_secure_boot_after_uki_rebuild
         self.assertIn("Current UKI is signed.", result.stdout)
         self.assertIn("Fallback bootloader is signed:", result.stdout)
         self.assertIn("not checked or signed separately for this UKI boot", result.stdout)
+
+    def test_unsigned_unregistered_shared_fallback_is_never_signed(self):
+        result = self.run_active_chain_case(r'''
+poedeploy_registered_efi_file() { return 1; }
+verify_active_secure_boot_chain
+[[ "$sign_calls" == 0 && "$SECURE_BOOT_OTHER_FILES_WARNING" == true ]]
+''')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("has no local sbctl registration", result.stdout)
+
+    def test_efi_registration_must_use_the_same_output_path(self):
+        self.check_run(r'''
+run_boot_verification_check() {
+    printf '%s\n' '[{"file":"/boot/local.efi","output_file":"/boot/local.efi"},
+                    {"file":"/boot/shared.efi","output_file":"/boot/foreign.efi"}]'
+}
+poedeploy_registered_efi_file /boot/local.efi
+if poedeploy_registered_efi_file /boot/shared.efi; then exit 91; fi
+''')
 
     def test_failed_or_ineffective_fallback_signing_keeps_separate_warning(self):
         for failure in ('sign_fails', 'sign_ineffective'):

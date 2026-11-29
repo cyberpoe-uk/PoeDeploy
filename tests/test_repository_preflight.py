@@ -18,7 +18,9 @@ apt-get() {
         *" indextargets "*)
             [[ "$MODE" != no_sources ]] && printf 'Packages|%s\n' "$INDEX"
             return 0 ;;
-        *" -s "*) [[ "$MODE" != unresolved ]] ;;
+        *" -s "*)
+            if [[ "$MODE" == boot_dependency ]]; then echo 'Inst shim-signed:amd64 [old] (new)'; fi
+            [[ "$MODE" != unresolved ]] ;;
         *) return 99 ;;
     esac
 }
@@ -38,7 +40,11 @@ poedeploy_apt_preflight git
 PACMAN_MOCK = r'''
 poedeploy_support_message() { echo "$*" >&2; }
 sudo() { "$@"; }
-pacman-conf() { [[ "$MODE" == no_sources ]] || echo core; return 0; }
+pacman-conf() {
+    if [[ "$1" == DBPath ]]; then echo /var/lib/pacman; return 0; fi
+    [[ "$MODE" == no_sources ]] || echo core
+    return 0
+}
 pacman() {
     printf '%s\n' "$*" >> "$CALLS"
     [[ "$1" == --dbpath && "$2" == /tmp/poedeploy-repos-* ]] || return 99
@@ -46,6 +52,7 @@ pacman() {
         *" -Sy "*) [[ "$MODE" != refresh_failed ]] ;;
         *" -Sl "*) [[ "$MODE" != no_index ]] ;;
         *" -Si "*) [[ "$MODE" != missing ]] ;;
+        *" -Sp "*) [[ "$MODE" != unresolved ]] ;;
         *) return 99 ;;
     esac
 }
@@ -69,7 +76,7 @@ class RepositoryPreflightTests(unittest.TestCase):
         result, calls = self.run_check(APT_MOCK, "ok")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("APT::Update::Error-Mode=any", calls)
-        self.assertIn("-s --no-remove install git", calls)
+        self.assertIn("-s --no-remove --no-install-recommends install -- git", calls)
 
     def test_apt_rejects_invalid_repositories_before_simulation(self):
         for mode in ("refresh_failed", "no_sources", "missing", "installed_only"):
@@ -82,7 +89,13 @@ class RepositoryPreflightTests(unittest.TestCase):
     def test_apt_rejects_unresolvable_transaction(self):
         result, calls = self.run_check(APT_MOCK, "unresolved")
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("-s --no-remove install git", calls)
+        self.assertIn("-s --no-remove --no-install-recommends install -- git", calls)
+
+    def test_apt_rejects_boot_dependency(self):
+        result, calls = self.run_check(APT_MOCK, "boot_dependency")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("includes boot packages", result.stderr)
+        self.assertNotIn("-y", calls)
 
     def test_pacman_isolated_success(self):
         result, calls = self.run_check(PACMAN_MOCK, "ok")

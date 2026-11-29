@@ -4,7 +4,7 @@
   <img src="assets/poedeploy-logo.png" alt="PoeDeploy" width="480">
 </p>
 
-An interactive Arch Linux setup script, with a Hyprland desktop dashboard and
+An interactive Linux setup script, with a Hyprland desktop dashboard and
 optional applications, networking, boot and hardware integrations.
 
 I started PoeDeploy for my own machines and am opening it up so other people can
@@ -17,11 +17,21 @@ review and change the plan before installation starts.
 
 ## Debian-family development preview
 
-The `feature/debian-support` branch detects Arch, Debian, Kali and Ubuntu automatically. Its APT backend is experimental and currently installs selected base tools, Hyprland, Timeshift and zram packages only. ML4W, PoeDash and boot automation are not yet ported. Do not use the stable launcher on Debian-based systems until a validated release is published.
+PoeDeploy detects Arch, Debian, Kali and Ubuntu
+automatically. The APT preview uses the same setup menus, progress screen and
+log as Arch. It displays sections based on your enabled repositories and
+explains which features are unavailable. Full setup displays those exclusions
+before you choose applications. See the
+[distribution compatibility matrix](docs/distribution-compatibility.md).
 
-Repository preflight checks run before the APT package transaction. Empty sources, unreachable repositories, missing downloadable candidates or unresolved dependencies stop the setup. On Arch, package-heavy stages check repositories using an isolated Pacman database, leaving the existing live database and upgrade workflow unchanged; local-only repair stages check on demand when they need packages.
+For a read-only inventory from this branch, run `bash poedeploy.sh --plan` on
+an APT system. To try interactive setup, run `bash poedeploy.sh` as your normal
+user. The launcher selects the current `main` archive on APT and
+stable tags on Arch. The public stable launcher is documented below.
 
-To report an unsupported distribution or repository error, open an [issue](https://github.com/cyberpoe-uk/PoeDeploy/issues) with the detected distribution, version and error output (redact secrets).
+Request distribution support or report a failed preflight with the detected
+distribution, version and relevant sanitized output.
+[Open an issue](https://github.com/cyberpoe-uk/PoeDeploy/issues).
 
 ## Start PoeDeploy
 
@@ -76,8 +86,8 @@ uninstalled or rolled back. Optional failures offer retry or skip where supporte
   <img src="assets/screenshots/setup-sections.png" alt="PoeDeploy section selection with back navigation" width="850">
 </p>
 
-The installer shows real stage progress, warnings and the log path. `L` opens the
-live log, and `Q` or Esc returns from the log view. Interactive installers and
+The dashboard shows stage progress and the latest command output as it arrives.
+`L` opens the live log, and `Q` or Esc returns from the log view. Interactive installers and
 password prompts receive the terminal, then control returns to the dashboard.
 Logs go to `/var/log/poedeploy.log` when writable, otherwise
 `~/.local/state/poedeploy/poedeploy.log`.
@@ -89,6 +99,9 @@ bash poedeploy.sh --preview
 ```
 
 ## Available components
+
+The list below describes Arch. The APT preview uses its own package profile.
+[Distribution compatibility matrix](docs/distribution-compatibility.md).
 
 Each setup stage can be selected independently. Dependencies needed by that
 stage may also be installed. Full setup follows the project's defined order.

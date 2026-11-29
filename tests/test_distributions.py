@@ -1,0 +1,451 @@
+"""Exercise detection, APT section gating and transactions without host writes."""
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class DistributionTests(unittest.TestCase):
+    def shell(self, body, **env):
+        result = subprocess.run(
+            ["bash", "-Eeuo", "pipefail", "-c", 'source ./poedeploy.sh\n' + body],
+            cwd=ROOT, env={**os.environ, **env}, capture_output=True, text=True, timeout=20,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return result.stdout + result.stderr
+
+    def test_detection_selects_manager_without_id_like_fallback(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            release = Path(tmp) / "os-release"
+            marker = Path(tmp) / "arch-release"
+            for distro, version, manager in (
+                ("arch", "", "pacman"), ("debian", "13", "apt"),
+                ("kali", "2026.3", "apt"), ("ubuntu", "24.04", "apt"),
+                ("fedora", "44", "unsupported"),
+            ):
+                with self.subTest(distro=distro):
+                    release.write_text(f'ID={distro}\nVERSION_ID="{version}"\nID_LIKE=debian\n')
+                    output = self.shell(r'''
+pacman() { return 99; }; apt-get() { return 99; }
+apt-cache() { return 99; }; dpkg-query() { return 99; }
+if ! poedeploy_detect_os "$RELEASE" "$MARKER"; then poedeploy_support_message; fi
+printf '%s %s %s\n' "$POE_OS_ID" "$POE_OS_VERSION" "$POE_BACKEND"
+''', RELEASE=str(release), MARKER=str(marker))
+                    self.assertIn(f'{distro} {version or "rolling/unknown"} {manager}', output)
+                    if manager == "unsupported":
+                        self.assertIn("https://github.com/cyberpoe-uk/PoeDeploy/issues", output)
+
+    def test_apt_profile_filters_packages_and_never_dispatches_arch_stages(self):
+        output = self.shell(r'''
+POE_BACKEND=apt
+command() {
+    [[ "$*" != '-v Hyprland' ]] || return 1
+    builtin command "$@"
+}
+poedeploy_package_installed() { return 1; }
+poedeploy_apt_packages_available() { [[ "$1" != hyprland && "$1" != gimp ]]; }
+poedeploy_apt_profile
+[[ " ${SETUP_MODULE_IDS[*]} " == *" timeshift "* ]]
+[[ " ${SETUP_MODULE_IDS[*]} " != *" hyprland "* ]]
+[[ " ${SETUP_MODULE_IDS[*]} " != *" secure_boot "* ]]
+[[ -z "${APPLICATIONS[GIMP]:-}" && "${APPLICATIONS[VLC\ (APT)]}" == vlc ]]
+if run_setup_module secure_boot; then exit 99; fi
+poedeploy_apt_show_capabilities
+''')
+        self.assertIn("Hyprland desktop packages requires packages absent", output)
+        self.assertIn("GIMP has no available package", output)
+        self.assertIn("boot integration is unvalidated", output)
+
+    def test_apt_btrfs_timeshift_and_nvidia_initramfs_repair(self):
+        self.shell(r'''
+POE_OS_ID=kali
+POE_BACKEND=apt
+findmnt() { printf '%s\n' "$filesystem"; }
+uname() { printf '%s\n' test-kernel; }
+modinfo() {
+    [[ "$*" == '-k test-kernel -p nvidia-current-drm' && "$modeset_supported" == yes ]] || return 1
+    printf '%s\n' 'modeset:Enable atomic kernel modesetting'
+}
+poedeploy_package_installed() { [[ "$1" == nvidia-driver ]]; }
+poedeploy_apt_packages_available() { return 0; }
+poedeploy_package_install() { [[ "$*" == btrfs-progs ]]; }
+update-initramfs() { return 99; }
+lsinitramfs() {
+    [[ "$1" == /boot/initrd.img-test-kernel ]] || return 99
+    if [[ "$rebuilt" == yes ]]; then printf '%s\n' usr/sbin/fsck.btrfs; fi
+}
+sudo() {
+    [[ "$*" == 'update-initramfs -u -k test-kernel' ]] || return 99
+    rebuilt=yes
+}
+ui_set_operation() { :; }
+filesystem=btrfs
+rebuilt=no
+modeset_supported=no
+poedeploy_apt_profile
+[[ "${APT_STAGE_PACKAGES[timeshift]}" == 'timeshift btrfs-progs' ]]
+[[ " ${SETUP_MODULE_IDS[*]} " == *' nvidia_initramfs '* ]]
+run_setup_module nvidia_initramfs
+[[ "$rebuilt" == yes ]]
+sudo() { exit 99; }
+run_setup_module nvidia_initramfs
+filesystem=ext4
+poedeploy_apt_profile
+[[ "${APT_STAGE_PACKAGES[timeshift]}" == timeshift ]]
+[[ " ${SETUP_MODULE_IDS[*]} " != *' nvidia_initramfs '* ]]
+
+config=$(mktemp -d)/poedeploy-nvidia-kms.conf
+modeset_supported=yes
+rebuilt=no
+lsinitramfs() {
+    if [[ "$rebuilt" == yes ]]; then printf '%s\n' "${config#/}"; fi
+}
+sudo() {
+    case "$1" in
+        tee) command tee "$2" ;;
+        update-initramfs) [[ "$*" == 'update-initramfs -u -k test-kernel' ]] || return 99; rebuilt=yes ;;
+        *) return 99 ;;
+    esac
+}
+poedeploy_package_install() { exit 99; }
+poedeploy_apt_repair_nvidia_initramfs "$config"
+[[ "$rebuilt" == yes && "$(< "$config")" == 'options nvidia-current-drm modeset=1' ]]
+sudo() { exit 99; }
+poedeploy_apt_repair_nvidia_initramfs "$config"
+printf '%s\n' '# operator-owned configuration' > "$config"
+if poedeploy_apt_repair_nvidia_initramfs "$config"; then exit 99; fi
+[[ "$(< "$config")" == '# operator-owned configuration' ]]
+''')
+
+    def test_apt_nvidia_uses_distro_recommendation_and_keeps_nouveau_fallback(self):
+        self.shell(r'''
+POE_BACKEND=apt
+lspci() { echo '0000:01:00.0 0300: 10de:2216 (rev a1)'; }
+firmware_secure_boot_enabled() { return 1; }
+ui_prompt() { printf -v "$1" '%s' "$choice"; }
+uname() { echo test-kernel; }
+findmnt() { echo btrfs; }
+update-initramfs() { exit 99; }
+lsinitramfs() { exit 99; }
+modinfo() { [[ "$*" == '-k test-kernel -F filename nvidia_drm' ]]; }
+modprobe() { [[ "$*" == -c ]] && echo 'blacklist nouveau'; }
+nvidia-detect() { printf '%s\n' "$detected_package"; }
+ubuntu-drivers() { [[ "$*" == devices ]] && echo 'driver : nvidia-driver-580-open - distro non-free recommended'; }
+poedeploy_package_install() { installed+=("$*"); }
+poedeploy_apt_nvidia_has_modeset() { [[ "$1" == test-kernel ]]; }
+poedeploy_apt_repair_nvidia_initramfs() { repaired=yes; }
+sudo() { exit 99; }
+installed=()
+repaired=no
+POE_OS_ID=kali
+choice=n
+poedeploy_apt_install_nvidia
+[[ "${#installed[@]}" == 0 ]]
+choice=y
+detected_package=nvidia-legacy-driver
+if poedeploy_apt_install_nvidia; then exit 99; fi
+[[ "${installed[*]}" == nvidia-detect && "$repaired" == no ]]
+for POE_OS_ID in kali debian; do
+    installed=()
+    detected_package=nvidia-driver
+    poedeploy_apt_install_nvidia
+    [[ "${installed[1]}" == 'linux-headers-test-kernel nvidia-driver nvidia-kernel-dkms nvidia-smi libnvidia-egl-wayland1 libnvidia-egl-gbm1 btrfs-progs' ]]
+    [[ "$repaired" == yes ]]
+done
+POE_OS_ID=ubuntu
+installed=()
+poedeploy_apt_install_nvidia
+[[ "${installed[0]}" == ubuntu-drivers-common ]]
+[[ "${installed[1]}" == 'linux-headers-test-kernel nvidia-driver-580-open btrfs-progs' ]]
+''')
+
+    def test_apt_preview_uses_an_apt_example_without_refresh(self):
+        output = self.shell(r'''
+POE_BACKEND=apt
+apt-get() { exit 90; }
+pacman() { exit 91; }
+sudo() { exit 92; }
+main --preview
+''')
+        self.assertIn("Example: checking the Timeshift package.", output)
+        self.assertNotIn("Plymouth boot theme", output)
+
+    def test_apt_display_manager_reads_effective_service_before_debconf_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'default-display-manager').write_text('/usr/bin/sddm\n')
+            (root / 'lightdm.service').touch()
+            alias = root / 'display-manager.service'
+            alias.symlink_to('lightdm.service')
+            self.shell(r'''
+[[ $(poedeploy_apt_display_manager "$FIXTURE/default-display-manager" "$FIXTURE/display-manager.service") == lightdm ]]
+[[ $(poedeploy_apt_display_manager "$FIXTURE/default-display-manager" "$FIXTURE/absent.service") == sddm ]]
+''', FIXTURE=tmp)
+
+    def test_apt_ml4w_defaults_to_yes_but_respects_no(self):
+        self.shell(r'''
+poedeploy_ml4w_apt_packages() { echo git; }
+poedeploy_deploy_ml4w_apt() { echo "deploy $*"; }
+XDG_CONFIG_HOME="$HOME/.config"
+ui_prompt() {
+    [[ "$2" == *'[Y/n]'* ]] || return 99
+    printf -v "$1" '%s' "$choice"
+}
+choice=n
+poedeploy_setup_ml4w_apt
+[[ "$ML4W_ACTION" == skipped ]]
+choice=''
+poedeploy_setup_ml4w_apt
+[[ "$ML4W_ACTION" == 'Stable ML4W APT desktop preview installed' ]]
+''')
+
+    def test_arch_sddm_defaults_to_no(self):
+        self.shell(r'''
+ui_prompt() {
+    [[ "$2" == *'[y/N]'* ]] || return 99
+    printf -v "$1" '%s' ''
+}
+setup_sddm() { exit 98; }
+choose_sddm_setup
+[[ "$SDDM_ACTION" == skipped ]]
+''')
+
+    def test_sddm_theme_validates_qt6_assets_and_explicit_config_overrides(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'Main.qml').touch()
+            (root / 'components').mkdir()
+            (root / 'configs').mkdir()
+            (root / 'configs/ml4w.conf').touch()
+            (root / 'metadata.desktop').write_text('QtVersion=6\nConfigFile=configs/ml4w.conf\n')
+            (root / 'sddm.conf').write_text('[Theme]\nCurrent=breeze\n')
+            self.shell(r'''
+poedeploy_apt_sddm_theme_assets "$FIXTURE"
+poedeploy_apt_sddm_theme_conflict "$FIXTURE/sddm.conf"
+poedeploy_apt_sddm_theme_config >"$FIXTURE/generated.conf"
+grep -Fx 'Current=ml4w' "$FIXTURE/generated.conf"
+if poedeploy_apt_sddm_theme_conflict "$FIXTURE/generated.conf"; then exit 91; fi
+printf 'QtVersion=5\nConfigFile=configs/ml4w.conf\n' >"$FIXTURE/metadata.desktop"
+if poedeploy_apt_sddm_theme_assets "$FIXTURE"; then exit 92; fi
+''', FIXTURE=tmp)
+
+    def test_sddm_switch_requires_consent_and_uses_native_selector(self):
+        output = self.shell(r'''
+POE_BACKEND=apt
+mock_manager=lightdm
+choice=n
+poedeploy_apt_display_manager() { echo "$mock_manager"; }
+ui_prompt() { printf -v "$1" '%s' "$choice"; }
+poedeploy_package_install() { echo "install $*"; }
+sudo() {
+    [[ "$*" == 'dpkg-reconfigure --frontend=dialog sddm' ]] || exit 90
+    mock_manager=sddm
+    echo selected
+}
+run_setup_module sddm
+[[ "$SDDM_ACTION" == skipped && "$mock_manager" == lightdm ]]
+choice=y
+run_setup_module sddm
+[[ "$SDDM_ACTION" == 'SDDM selected as default' && "$mock_manager" == sddm ]]
+run_setup_module sddm
+''')
+        self.assertEqual(output.count("install sddm"), 1)
+        self.assertIn("selected", output)
+
+    def test_selected_packages_combine_before_individual_stage_execution(self):
+        output = self.shell(r'''
+POE_BACKEND=apt
+POE_REPO_PREFLIGHT_DONE=true
+SETUP_MODULE_IDS=(timeshift applications)
+SELECTED_SETUP_MODULES=([timeshift]=true [applications]=true)
+SELECTED_PACKAGES=(vlc vlc)
+poedeploy_package_installed() { return 1; }
+poedeploy_apt_packages_available() { return 0; }
+poedeploy_apt_validate_transaction() { printf 'simulate %s\n' "$*"; }
+sudo() { printf 'apply %s\n' "$*"; }
+poedeploy_apt_prepare_selection
+SELECTED_PACKAGES=(vlc)
+run_setup_module applications
+[[ "${INSTALLED_PACKAGES[*]}" == vlc ]]
+''')
+        self.assertEqual(output.splitlines(), [
+            "simulate timeshift vlc", "simulate vlc",
+            "apply apt-get -y --no-remove --no-install-recommends install -- vlc",
+        ])
+
+    def test_provider_resolution_prefers_apt_and_filters_installed_apps(self):
+        self.shell(r'''
+POE_BACKEND=apt
+poedeploy_package_installed() { [[ "$1" == thunderbird ]]; }
+poedeploy_apt_packages_available() { [[ "$1" != gimp && "$1" != firefox-esr ]]; }
+poedeploy_flatpak_available() { [[ "$1" == org.gimp.GIMP || "$1" == org.videolan.VLC ]]; }
+poedeploy_firefox_snap_available() { return 0; }
+poedeploy_apt_profile
+[[ "${APPLICATIONS[VLC\ (APT)]}" == vlc ]]
+[[ "${APPLICATIONS[GIMP\ (Flathub)]}" == flatpak:org.gimp.GIMP ]]
+[[ "${APPLICATIONS[Firefox\ (Snap)]}" == snap:firefox ]]
+[[ -z "${APPLICATIONS[Thunderbird\ (APT)]:-}" ]]
+SELECTED_SETUP_MODULES=([applications]=true)
+SELECTED_PACKAGES=(flatpak:org.gimp.GIMP snap:firefox)
+poedeploy_apt_validate_transaction() { [[ $# == 0 ]]; }
+poedeploy_apt_prepare_selection
+poedeploy_flatpak_available() { return 1; }
+if poedeploy_apt_prepare_selection; then exit 91; fi
+''')
+
+    def test_hyprland_config_copies_vendor_default_without_replacing_user_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            example = Path(tmp) / "vendor.lua"
+            example.write_text("-- vendor example\n")
+            config_dir = Path(tmp) / "hypr"
+            self.shell(r'''
+poedeploy_apt_seed_hyprland "$CONFIG_DIR" "$EXAMPLE"
+printf 'user edit\n' > "$CONFIG_DIR/hyprland.lua"
+poedeploy_apt_seed_hyprland "$CONFIG_DIR" "$EXAMPLE"
+[[ $(< "$CONFIG_DIR/hyprland.lua") == 'user edit' ]]
+''', CONFIG_DIR=str(config_dir), EXAMPLE=str(example))
+
+    def test_battery_detector_excludes_peripherals(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            battery = Path(tmp) / "BAT0"
+            battery.mkdir()
+            (battery / "type").write_text("Battery\n")
+            (battery / "scope").write_text("Device\n")
+            self.shell('! poedeploy_apt_battery_present "$SUPPLIES"', SUPPLIES=tmp)
+            (battery / "scope").write_text("System\n")
+            self.shell('poedeploy_apt_battery_present "$SUPPLIES"', SUPPLIES=tmp)
+
+    def test_matebook_audio_and_power_dispatch_stay_separate(self):
+        self.shell(r'''
+POE_BACKEND=apt
+setup_matebook_audio() { echo MATEBOOK; }
+poedeploy_apt_install_poedash() { echo DASHBOARD; }
+poedeploy_apt_enable_poedash_power() { echo BATTERY; }
+[[ "$(run_setup_module matebook_audio)" == MATEBOOK ]]
+[[ "$(run_setup_module poedash)" == DASHBOARD ]]
+[[ "$(run_setup_module poedash_power)" == BATTERY ]]
+''')
+
+    def test_debian_and_kali_ml4w_resolve_native_applet_names(self):
+        self.shell(r'''
+Hyprland() { echo 'Hyprland 0.57.0'; }
+poedeploy_package_installed() { return 1; }
+poedeploy_apt_packages_available() { [[ "$POE_OS_ID" == kali ]]; }
+POE_OS_ID=debian
+[[ $(poedeploy_ml4w_apt_packages) == *" network-manager-gnome "* ]]
+[[ $(poedeploy_ml4w_apt_packages) == *" hyprland-guiutils "* ]]
+POE_OS_ID=kali
+[[ $(poedeploy_ml4w_apt_packages) == *" network-manager-applet "* ]]
+''')
+
+    def test_apt_poedash_failure_is_logged_without_terminal_handoff(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            bundle = Path(tmp) / 'apps/poedash'
+            bundle.mkdir(parents=True)
+            (bundle / 'install.sh').write_text('echo "PoeDash: fixture error" >&2\nexit 7\n')
+            self.shell(r'''
+POE_BACKEND=apt
+SCRIPT_DIR="$FIXTURE"
+POEDEPLOY_LOG="$FIXTURE/install.log"
+ui_run_interactive() { exit 99; }
+install_bundled_dashboard_application PoeDash poedash --skip-deps --non-interactive
+[[ "${FAILED_PACKAGES[*]}" == PoeDash ]]
+grep -F 'PoeDash: fixture error' "$POEDEPLOY_LOG"
+''', FIXTURE=tmp)
+
+    def test_ml4w_addon_backs_up_placeholder_and_reuses_existing_install(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.shell(r'''
+export HOME="$FIXTURE"
+mkdir -p "$HOME/.local/share/ml4w-dock"
+touch "$HOME/.local/share/ml4w-dock/generated-color.ini"
+timeout() {
+    local destination="${@: -1}"
+    mkdir -p "$destination/bin"
+    printf '#!/bin/sh\n' > "$destination/bin/ml4w-dock"
+    chmod +x "$destination/bin/ml4w-dock"
+    printf 'clone\n' >>"$HOME/clones"
+}
+poedeploy_ml4w_install_addon ml4w-dock mylinuxforwork/ml4w-dock bin/ml4w-dock ml4w-dock
+poedeploy_ml4w_install_addon ml4w-dock mylinuxforwork/ml4w-dock bin/ml4w-dock ml4w-dock
+[[ -x "$HOME/.local/bin/ml4w-dock" && $(wc -l <"$HOME/clones") == 1 ]]
+compgen -G "$HOME/.local/share/.poedeploy-ml4w-dock-backup-*/ml4w-dock/generated-color.ini" >/dev/null
+''', FIXTURE=tmp)
+
+    def test_hyprmod_uses_pip_with_system_gtk_bindings(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.shell(r'''
+export PIPX_BIN_DIR="$FIXTURE"
+pipx() {
+    if [[ "$*" == 'install --help' ]]; then
+        echo --backend
+        return
+    fi
+    [[ "$*" == 'install --backend pip --python /usr/bin/python3 --system-site-packages git+https://github.com/BlueManCZ/hyprmod.git' ]] || return 91
+    printf '#!/bin/sh\n[ "$1" = --install ]\n' > "$PIPX_BIN_DIR/hyprmod"
+    chmod +x "$PIPX_BIN_DIR/hyprmod"
+}
+poedeploy_ml4w_install_hyprmod
+''', FIXTURE=tmp)
+
+    def test_poedash_autostart_checks_lua_and_version(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config = Path(tmp) / "hypr/hyprland.lua"
+            config.parent.mkdir()
+            config.touch()
+            self.shell(r'''
+Hyprland() { echo 'Hyprland 0.55.1'; }
+poedeploy_apt_poedash_flags
+[[ "${APT_POEDASH_FLAGS[*]}" == "--no-start --hyprland-config $XDG_CONFIG_HOME/hypr/hyprland.lua" ]]
+Hyprland() { echo 'Hyprland 0.54.0'; }
+poedeploy_apt_poedash_flags
+[[ "${APT_POEDASH_FLAGS[*]}" == '--no-start --no-integrate' ]]
+''', XDG_CONFIG_HOME=tmp)
+
+    def test_rejected_transaction_never_calls_package_install(self):
+        self.shell(r'''
+POE_BACKEND=apt
+POE_REPO_PREFLIGHT_DONE=true
+poedeploy_package_installed() { return 1; }
+poedeploy_apt_validate_transaction() { return 1; }
+sudo() { exit 91; }
+if run_setup_module timeshift; then exit 99; fi
+''')
+
+    def test_bootloader_does_not_depend_on_distribution(self):
+        for backend in ("apt", "pacman"):
+            with self.subTest(backend=backend):
+                output = self.shell(r'''
+bootctl() { return 99; }
+run_boot_verification_check() { printf '/boot/efi/EFI/example/grubx64.efi\n'; }
+is_systemd_boot_binary() { return 1; }
+detect_bootloader
+[[ "$BOOTLOADER" == GRUB ]]
+''', POE_BACKEND=backend)
+                self.assertIn("Bootloader: GRUB", output)
+
+    def test_apt_bootstrap_uses_archive_and_no_package_install(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            output = self.shell(r'''
+source ./poedeploy-latest
+curl() {
+    [[ " $* " == *" /"* && "$*" == *'/refs/heads/main'* ]] || return 91
+    printf '%s\n' 'archive downloaded'
+}
+tar() {
+    printf '%s\n' 'printf "launched %s\\n" "$*"' > "$TEMP_DIR/source/poedeploy.sh"
+}
+sudo() { exit 92; }
+git() { exit 93; }
+trap cleanup EXIT
+launch_apt_preview --plan
+''', TMPDIR=tmp)
+        self.assertIn("archive downloaded", output)
+        self.assertIn("launched --plan", output)
+
+
+if __name__ == "__main__":
+    unittest.main()

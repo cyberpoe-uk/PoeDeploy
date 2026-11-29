@@ -1,54 +1,604 @@
 #!/usr/bin/env bash
-# Called only after automatic distribution detection in poedeploy.sh.
-poedeploy_debian_main() {
-    local option="${1:-}" answer stage package
-    local -a selected=() packages=()
-    local -A seen=()
-    case "$option" in
-        --plan|--preview|--help)
-            printf '%s\n' 'Debian-family preview (APT): base utilities, Hyprland, Timeshift, zram.' 'No bootloader, EFI, Secure Boot or partition operations. PoeDash and ML4W automation are not yet enabled.'
-            return 0 ;;
-        '') ;;
-        *) poedeploy_support_message "Option $option is not supported on the APT backend."; return 1 ;;
+# APT profile. Package names are native to the enabled distribution archives.
+declare -A APT_STAGE_PACKAGES=(
+    [base]='git curl wget ca-certificates jq rsync unzip zip nano htop iproute2 bind9-dnsutils'
+    [hyprland]='hyprland xdg-desktop-portal-hyprland xdg-desktop-portal-gtk kitty pipewire pipewire-pulse wireplumber'
+    [timeshift]='timeshift'
+    [zram]='zram-tools'
+    [gpu]='libgl1-mesa-dri mesa-vulkan-drivers'
+    [network]='network-manager'
+    [sddm]='sddm'
+    [shares]='cifs-utils nfs-common'
+    [browser]='xdg-utils'
+    [matebook_audio]='python3 alsa-tools'
+)
+declare -A APT_APPLICATIONS=(
+    [VLC]=vlc [GIMP]=gimp [Audacity]=audacity [LibreOffice]=libreoffice
+    [KeePassXC]=keepassxc [Thunderbird]=thunderbird [Krita]=krita
+    [Firefox]=firefox-esr [OBS\ Studio]=obs-studio
+    [7-Zip]=7zip [PowerTOP]=powertop [LocalSend]=localsend [Discord]=discord [Spotify]=spotify-client
+)
+declare -A APT_FLATPAK_APPS=(
+    [VLC]=org.videolan.VLC [GIMP]=org.gimp.GIMP [Audacity]=org.audacityteam.Audacity
+    [LibreOffice]=org.libreoffice.LibreOffice [KeePassXC]=org.keepassxc.KeePassXC
+    [Thunderbird]=org.mozilla.Thunderbird [Krita]=org.kde.krita
+    [Firefox]=org.mozilla.firefox [OBS\ Studio]=com.obsproject.Studio
+    [LocalSend]=org.localsend.localsend_app [Discord]=com.discordapp.Discord [Spotify]=com.spotify.Client
+)
+APT_UNAVAILABLE=()
+APT_NVIDIA_DKMS_PACKAGES=(nvidia-driver nvidia-kernel-dkms nvidia-smi libnvidia-egl-wayland1 libnvidia-egl-gbm1)
+
+poedeploy_apt_btrfs_root() {
+    [[ "$(findmnt -n -o FSTYPE --target /)" == btrfs ]]
+}
+
+poedeploy_apt_initramfs_has_btrfs_tools() {
+    lsinitramfs "/boot/initrd.img-$1" | awk '/(^|\/)fsck\.btrfs$/ { found = 1 } END { exit !found }'
+}
+
+poedeploy_apt_nvidia_has_modeset() {
+    modinfo -k "$1" -p nvidia-current-drm | awk '/^modeset:/ { found = 1 } END { exit !found }'
+}
+
+poedeploy_apt_nvidia_kms_ready() {
+    local kernel="$1" config="$2"
+    [[ "$(cat /sys/module/nvidia_drm/parameters/modeset 2>/dev/null)" == Y ]] && return 0
+    [[ -f "$config" && ! -L "$config" && "$(< "$config")" == 'options nvidia-current-drm modeset=1' ]] &&
+        lsinitramfs "/boot/initrd.img-$kernel" |
+        awk -v path="${config#/}" '$0 == path { found = 1 } END { exit !found }'
+}
+
+poedeploy_apt_repair_nvidia_initramfs() {
+    local kernel config="${1:-/etc/modprobe.d/poedeploy-nvidia-kms.conf}"
+    local btrfs=false kms=false
+    [[ "${POE_OS_ID:-}" == kali || "${POE_OS_ID:-}" == debian ]] &&
+        poedeploy_package_installed nvidia-driver &&
+        command -v update-initramfs >/dev/null && command -v lsinitramfs >/dev/null || return 1
+    kernel=$(uname -r) || return 1
+    if poedeploy_apt_btrfs_root; then
+        poedeploy_package_install btrfs-progs || return 1
+        if ! poedeploy_apt_initramfs_has_btrfs_tools "$kernel"; then btrfs=true; fi
+    fi
+    if poedeploy_apt_nvidia_has_modeset "$kernel" 2>/dev/null &&
+       ! poedeploy_apt_nvidia_kms_ready "$kernel" "$config"; then
+        if [[ -e "$config" || -L "$config" ]]; then
+            if [[ ! -f "$config" || -L "$config" || "$(< "$config")" != 'options nvidia-current-drm modeset=1' ]]; then
+                warning "Review the existing NVIDIA configuration at $config before enabling modesetting."
+                return 1
+            fi
+        else
+            printf '%s\n' 'options nvidia-current-drm modeset=1' | sudo tee "$config" >/dev/null || return 1
+        fi
+        kms=true
+    fi
+    if [[ "$btrfs" == true || "$kms" == true ]]; then
+        ui_set_operation "Rebuilding the initramfs for $kernel"
+        sudo update-initramfs -u -k "$kernel" || return 1
+        [[ "$btrfs" != true ]] || poedeploy_apt_initramfs_has_btrfs_tools "$kernel" ||
+            { warning "The initramfs for $kernel is still missing fsck.btrfs. Review the log before rebooting."; return 1; }
+        [[ "$kms" != true ]] || poedeploy_apt_nvidia_kms_ready "$kernel" "$config" ||
+            { warning "The initramfs for $kernel is missing the NVIDIA modesetting configuration."; return 1; }
+        if [[ "$kms" == true ]]; then info 'NVIDIA modesetting is configured for the next boot.'; fi
+    fi
+}
+
+poedeploy_apt_nvidia_present() {
+    lspci -Dn | awk '$2 ~ /^03[0-9a-f][0-9a-f]:$/ && $3 ~ /^10de:/ { found = 1 } END { exit !found }'
+}
+
+poedeploy_apt_install_nvidia() {
+    local answer kernel driver recommendation
+    local -a packages
+    poedeploy_apt_nvidia_present || return 1
+    if firmware_secure_boot_enabled; then
+        warning 'Use your distribution’s NVIDIA installation and signing workflow with Secure Boot enabled.'
+        return 1
+    fi
+    ui_prompt answer 'Install the distribution NVIDIA driver and switch from Nouveau at the next boot? [y/N]: ' || return 1
+    [[ "$answer" =~ ^([Yy]|[Yy][Ee][Ss])$ ]] || return 0
+    kernel=$(uname -r) || return 1
+    packages=("linux-headers-$kernel")
+    case "$POE_OS_ID" in
+        kali|debian)
+            if ! command -v update-initramfs >/dev/null || ! command -v lsinitramfs >/dev/null; then
+                warning 'NVIDIA setup for this distribution requires initramfs-tools.'
+                return 1
+            fi
+            poedeploy_package_install nvidia-detect || return 1
+            recommendation=$(LC_ALL=C nvidia-detect) || return 1
+            printf '%s\n' "$recommendation"
+            if ! grep -Eq '^[[:space:]]*nvidia-driver[[:space:]]*$' <<< "$recommendation"; then
+                warning 'The distribution did not recommend nvidia-driver for this GPU. Check its driver guidance.'
+                return 1
+            fi
+            packages+=("${APT_NVIDIA_DKMS_PACKAGES[@]}")
+            ;;
+        ubuntu)
+            poedeploy_package_install ubuntu-drivers-common || return 1
+            recommendation=$(LC_ALL=C ubuntu-drivers devices) || return 1
+            driver=$(awk '$1 == "driver" && $3 ~ /^nvidia-driver-[0-9]+(-open)?$/ && $NF == "recommended" { print $3 }' <<< "$recommendation" | sort -u)
+            if [[ ! "$driver" =~ ^nvidia-driver-[0-9]+(-open)?$ ]]; then
+                warning 'Ubuntu did not recommend one NVIDIA desktop driver for this GPU.'
+                return 1
+            fi
+            packages+=("$driver")
+            ;;
+        *) return 1 ;;
     esac
-    [[ $# == 0 && $EUID != 0 && -t 0 ]] ||
-        { poedeploy_support_message 'Run interactively as a regular user.'; return 1; }
-    command -v sudo >/dev/null ||
-        { poedeploy_support_message 'sudo is required.'; return 1; }
-    printf 'Detected: %s (APT preview)\n' "$POE_OS_NAME"
-    printf '%s\n' 'Keep the existing desktop as a fallback. No explicit EFI changes are made.' 'PoeDash, ML4W, GPU and boot automation are not yet supported.'
-    for stage in base hyprland timeshift zram; do
-        read -r -p "Install $stage? [y/N] " answer || return 1
-        [[ "$answer" =~ ^([Yy]|[Yy][Ee][Ss])$ ]] || continue
-        selected+=("$stage")
-        case "$stage" in
-            base) packages+=(git curl wget ca-certificates jq rsync unzip zip nano htop network-manager iproute2 dnsutils cifs-utils nfs-common) ;;
-            hyprland) packages+=(hyprland xdg-desktop-portal-hyprland xdg-desktop-portal-gtk kitty pipewire pipewire-pulse wireplumber) ;;
-            timeshift) packages+=(timeshift btrfs-progs) ;;
-            zram) packages+=(zram-tools) ;;
+    if poedeploy_apt_btrfs_root; then packages+=(btrfs-progs); fi
+    poedeploy_package_install "${packages[@]}" || return 1
+    if [[ "$POE_OS_ID" == ubuntu ]]; then
+        modinfo -k "$kernel" -F filename nvidia_drm >/dev/null ||
+            { warning "NVIDIA DRM module missing for $kernel. Review the log before rebooting."; return 1; }
+    else
+        poedeploy_apt_nvidia_has_modeset "$kernel" ||
+            { warning "NVIDIA DRM module missing for $kernel. Review the log before rebooting."; return 1; }
+        poedeploy_apt_repair_nvidia_initramfs || return 1
+    fi
+    if ! modprobe -c | awk '$1 == "blacklist" && $2 == "nouveau" { found = 1 } END { exit !found }'; then
+        warning 'The installed driver did not provide a Nouveau blacklist. Review the log before rebooting.'
+        return 1
+    fi
+    info 'NVIDIA is installed. Reboot when ready, then verify the loaded driver with nvidia-smi.'
+}
+
+poedeploy_apt_profile() {
+    local module app package missing manager kernel
+    local -a packages
+    SETUP_MODULE_IDS=()
+    APPLICATIONS=()
+    APT_UNAVAILABLE=(
+        'AUR is specific to Pacman. Fingerprint setup currently uses Arch packages.'
+        'Plymouth theme changes, UKIs and Secure Boot are unavailable on APT while boot integration is unvalidated.'
+        'System upgrades and third-party repositories are managed through your distribution.'
+    )
+    SETUP_MODULE_LABELS[hyprland]='Hyprland desktop packages'
+    SETUP_MODULE_LABELS[zram]='Zram swap packages'
+    SETUP_MODULE_LABELS[gpu]='Mesa graphics drivers'
+    SETUP_MODULE_LABELS[nvidia]='Install the distribution NVIDIA driver'
+    APT_STAGE_PACKAGES[nvidia]=''
+    SETUP_MODULE_LABELS[nvidia_initramfs]='Repair NVIDIA modesetting and initramfs'
+    APT_STAGE_PACKAGES[nvidia_initramfs]=''
+    APT_STAGE_PACKAGES[timeshift]=timeshift
+    if poedeploy_apt_btrfs_root; then
+        APT_STAGE_PACKAGES[timeshift]+=' btrfs-progs'
+        APT_STAGE_PACKAGES[nvidia_initramfs]='btrfs-progs'
+    fi
+    manager=$(poedeploy_apt_display_manager) || manager=unknown
+    SETUP_MODULE_LABELS[sddm]='Use SDDM as the default login screen'
+    [[ "$manager" == none ]] || SETUP_MODULE_LABELS[sddm]="Switch login screen from $manager to SDDM"
+    SETUP_MODULE_LABELS[sddm_theme]='ML4W SDDM login theme'
+    APT_STAGE_PACKAGES[sddm_theme]=$APT_ML4W_SDDM_PACKAGES
+    SETUP_MODULE_LABELS[poedash]='PoeDash desktop dashboard'
+    SETUP_MODULE_LABELS[poedash_power]='PoeDash automatic battery power profiles'
+    APT_STAGE_PACKAGES[poedash]=$(paste -sd ' ' "$SCRIPT_DIR/apps/poedash/apt-packages.txt")
+    APT_STAGE_PACKAGES[poedash_power]=''
+    if APT_STAGE_PACKAGES[ml4w]=$(poedeploy_ml4w_apt_packages) &&
+       [[ "${XDG_CONFIG_HOME:-$HOME/.config}" == "$HOME/.config" ]]; then
+        SETUP_MODULE_LABELS[ml4w]='ML4W stable desktop (APT preview)'
+    else
+        APT_STAGE_PACKAGES[ml4w]=''
+        APT_UNAVAILABLE+=('ML4W preview requires Debian or Kali, Hyprland 0.57 or newer, and the default ~/.config location.')
+    fi
+    for module in base gpu nvidia nvidia_initramfs network ml4w hyprland timeshift zram sddm sddm_theme matebook_audio poedash poedash_power applications browser shares; do
+        case "$module" in
+            ml4w) [[ -n "${APT_STAGE_PACKAGES[ml4w]}" ]] || continue ;;
+            nvidia)
+                poedeploy_apt_nvidia_present 2>/dev/null || continue
+                if firmware_secure_boot_enabled; then
+                    APT_UNAVAILABLE+=('NVIDIA installation with Secure Boot enabled requires your distribution’s signing workflow.')
+                    continue
+                fi
+                case "${POE_OS_ID:-}" in
+                    kali|debian)
+                        poedeploy_package_installed nvidia-driver && continue
+                        if ! command -v update-initramfs >/dev/null || ! command -v lsinitramfs >/dev/null; then
+                            APT_UNAVAILABLE+=('NVIDIA setup requires initramfs-tools.')
+                            continue
+                        fi
+                        APT_STAGE_PACKAGES[nvidia]="nvidia-detect ${APT_NVIDIA_DKMS_PACKAGES[*]} linux-headers-$(uname -r)"
+                        ;;
+                    ubuntu)
+                        if modinfo -k "$(uname -r)" -F filename nvidia_drm >/dev/null 2>&1; then continue; fi
+                        APT_STAGE_PACKAGES[nvidia]="ubuntu-drivers-common linux-headers-$(uname -r)"
+                        ;;
+                    *) continue ;;
+                esac
+                if [[ -n "${APT_STAGE_PACKAGES[nvidia_initramfs]}" ]]; then
+                    APT_STAGE_PACKAGES[nvidia]+=' btrfs-progs'
+                fi ;;
+            nvidia_initramfs)
+                [[ "${POE_OS_ID:-}" == kali || "${POE_OS_ID:-}" == debian ]] &&
+                    poedeploy_package_installed nvidia-driver || continue
+                if ! command -v update-initramfs >/dev/null || ! command -v lsinitramfs >/dev/null; then
+                    APT_UNAVAILABLE+=('NVIDIA initramfs repair requires initramfs-tools.')
+                    continue
+                fi
+                kernel=$(uname -r) || continue
+                if poedeploy_apt_nvidia_has_modeset "$kernel" 2>/dev/null &&
+                   ! poedeploy_apt_nvidia_kms_ready "$kernel" /etc/modprobe.d/poedeploy-nvidia-kms.conf 2>/dev/null; then
+                    :
+                elif [[ -z "${APT_STAGE_PACKAGES[nvidia_initramfs]}" ]] ||
+                    { poedeploy_package_installed btrfs-progs &&
+                      poedeploy_apt_initramfs_has_btrfs_tools "$kernel" 2>/dev/null; }; then
+                    continue
+                fi ;;
+            sddm_theme)
+                if ! poedeploy_apt_sddm_theme_ready; then
+                    APT_UNAVAILABLE+=('The ML4W login theme requires an installed Qt 6 SDDM greeter.')
+                    continue
+                fi ;;
+            matebook_audio)
+                if ! matebook_audio_product_matches || ! matebook_audio_subsystem_matches; then
+                    APT_UNAVAILABLE+=('MateBook audio requires HKF-WXX with codec subsystem 0x19e53285.')
+                    continue
+                fi ;;
+            poedash_power)
+                poedeploy_apt_battery_present || continue
+                if ! poedeploy_apt_power_backend; then
+                    APT_UNAVAILABLE+=('PoeDash battery policy needs a supported power manager without conflicts.')
+                    continue
+                fi ;;
         esac
+        if [[ "$module" == sddm ]]; then
+            case "$manager" in
+                sddm) continue ;;
+                unknown) APT_UNAVAILABLE+=('Cannot determine the current display manager.'); continue ;;
+            esac
+        fi
+        if [[ "$module" == hyprland ]] && command -v Hyprland >/dev/null; then
+            if poedeploy_apt_can_seed_hyprland; then
+                SETUP_MODULE_LABELS[hyprland]='Create the default Hyprland configuration'
+                SETUP_MODULE_IDS+=("$module")
+            fi
+            continue
+        fi
+        read -ra packages <<< "${APT_STAGE_PACKAGES[$module]:-}"
+        if missing=$(poedeploy_apt_missing_packages "${packages[@]}" 2>/dev/null); then
+            case "$module" in
+                base|gpu|hyprland|timeshift|zram|network) [[ -n "$missing" ]] || continue ;;
+            esac
+            SETUP_MODULE_IDS+=("$module")
+        else
+            APT_UNAVAILABLE+=("${SETUP_MODULE_LABELS[$module]} requires packages absent from your enabled APT repositories.")
+        fi
     done
-    (( ${#selected[@]} )) || { echo 'No changes selected.'; return 0; }
-    local -a unique=()
-    for package in "${packages[@]}"; do
-        [[ -z "${seen[$package]:-}" ]] || continue
-        unique+=("$package")
-        seen[$package]=1
+    for app in "${!APT_APPLICATIONS[@]}"; do
+        package=${APT_APPLICATIONS[$app]}
+        if [[ "$package" == @poedash ]]; then
+            mapfile -t packages < <(poedeploy_poedash_apt_packages)
+        else
+            local app_id="${APT_FLATPAK_APPS[$app]:-}" label
+            poedeploy_package_installed "$package" && continue
+            if [[ -n "$app_id" ]] && command -v flatpak >/dev/null &&
+               flatpak info "$app_id" >/dev/null 2>&1; then
+                continue
+            fi
+            if [[ "$app" == Firefox ]] && command -v snap >/dev/null &&
+               timeout 10 snap list firefox >/dev/null 2>&1; then
+                continue
+            fi
+            if poedeploy_apt_packages_available "$package" >/dev/null 2>&1; then
+                label="$app (APT)"
+                APPLICATIONS[$label]=$package
+            elif [[ -n "$app_id" ]] && poedeploy_flatpak_available "$app_id"; then
+                label="$app (Flathub)"
+                APPLICATIONS[$label]="flatpak:$app_id"
+            elif [[ "$app" == Firefox ]] && poedeploy_firefox_snap_available; then
+                APPLICATIONS['Firefox (Snap)']='snap:firefox'
+            else
+                APT_UNAVAILABLE+=("$app has no available package from its supported sources.")
+            fi
+            continue
+        fi
+        if poedeploy_apt_missing_packages "${packages[@]}" >/dev/null 2>&1; then
+            APPLICATIONS[$app]=$package
+        else
+            APT_UNAVAILABLE+=("$app requires packages absent from your enabled APT repositories.")
+        fi
     done
-    printf 'Selected packages: %s\n' "${unique[*]}"
-    read -r -p 'Refresh repository metadata and validate all selected packages? [y/N] ' answer || return 1
-    [[ "$answer" =~ ^([Yy]|[Yy][Ee][Ss])$ ]] || return 0
-    poedeploy_apt_preflight "${unique[@]}" || return 1
-    read -r -p 'Apply the validated package transaction? [y/N] ' answer || return 1
-    [[ "$answer" =~ ^([Yy]|[Yy][Ee][Ss])$ ]] || return 0
-    sudo apt-get --no-remove install "${unique[@]}" ||
-        { poedeploy_support_message 'APT installation failed. See the transaction output.'; return 1; }
-    printf '%s\n' 'Selected packages installed. Review desktop and service configuration manually.'
-    if [[ -n "${seen[timeshift]:-}" ]]; then
-        findmnt -n -o FSTYPE,FSROOT / || true
-        echo 'Verify Btrfs subvolumes and select only this OS filesystem before enabling Timeshift.'
+    if (( ! ${#APPLICATIONS[@]} )); then
+        local -a filtered=()
+        for module in "${SETUP_MODULE_IDS[@]}"; do
+            [[ "$module" == applications ]] || filtered+=("$module")
+        done
+        SETUP_MODULE_IDS=("${filtered[@]}")
     fi
-    if [[ -n "${seen[zram-tools]:-}" ]]; then
-        echo 'Check zram with swapon --show. Hibernation is not configured.'
+}
+
+poedeploy_flatpak_available() {
+    local app_id="$1" remotes
+    command -v flatpak >/dev/null || return 1
+    remotes=$(timeout 10 flatpak remotes --user --columns=name,url) || return 1
+    awk '$1 == "flathub" && $2 ~ /^https:\/\/(dl\.)?flathub\.org\/repo\/?$/ { found=1 } END { exit !found }' <<< "$remotes" ||
+        return 1
+    timeout 15 flatpak remote-info --user flathub "$app_id//stable" >/dev/null 2>&1
+}
+
+poedeploy_firefox_snap_available() {
+    local metadata
+    command -v snap >/dev/null && [[ -S /run/snapd.socket ]] || return 1
+    metadata=$(LC_ALL=C timeout 15 snap info firefox) || return 1
+    awk '
+        $1 == "snap-id:" && $2 == "3wdHCAVyZEmYsCMFDE9qt92UV8rC8Wdk" { trusted=1 }
+        $1 == "latest/stable:" && NF >= 3 { stable=1 }
+        END { exit !(trusted && stable) }
+    ' <<< "$metadata"
+}
+
+poedeploy_apt_poedash_flags() {
+    local config="${XDG_CONFIG_HOME:-$HOME/.config}/hypr/hyprland.lua" version
+    APT_POEDASH_FLAGS=(--no-start)
+    if [[ -f "$config" && -O "$config" ]] &&
+       version=$(Hyprland --version 2>/dev/null) &&
+       [[ "$version" =~ Hyprland[[:space:]]+v?([0-9]+)\.([0-9]+) ]] &&
+       (( 10#${BASH_REMATCH[1]} > 0 || 10#${BASH_REMATCH[2]} >= 55 )); then
+        APT_POEDASH_FLAGS+=(--hyprland-config "$config")
+    else
+        APT_POEDASH_FLAGS+=(--no-integrate)
     fi
+}
+
+poedeploy_apt_can_seed_hyprland() {
+    local config_dir="${1:-${XDG_CONFIG_HOME:-$HOME/.config}/hypr}"
+    local example="${2:-/usr/share/hypr/hyprland.lua}"
+    [[ -f "$example" && ! -L "$config_dir" &&
+       ! -e "$config_dir/hyprland.lua" && ! -L "$config_dir/hyprland.lua" &&
+       ! -e "$config_dir/hyprland.conf" && ! -L "$config_dir/hyprland.conf" ]]
+}
+
+poedeploy_apt_seed_hyprland() (
+    local config_dir="${1:-${XDG_CONFIG_HOME:-$HOME/.config}/hypr}"
+    local example="${2:-/usr/share/hypr/hyprland.lua}" staged
+    poedeploy_apt_can_seed_hyprland "$config_dir" "$example" || return 0
+    mkdir -p -- "$config_dir" || return 1
+    staged=$(mktemp -- "$config_dir/.poedeploy-hyprland.XXXXXXXX") || return 1
+    trap 'rm -f -- "$staged"' EXIT
+    cat -- "$example" > "$staged" || return 1
+    if ! ln -- "$staged" "$config_dir/hyprland.lua"; then return 1; fi
+    info 'Created the distribution default Hyprland Lua configuration.'
+)
+
+poedeploy_apt_battery_present() {
+    local supply
+    for supply in "${1:-/sys/class/power_supply}"/*; do
+        [[ -r "$supply/type" && "$(< "$supply/type")" == Battery ]] || continue
+        [[ ! -r "$supply/scope" || "$(< "$supply/scope")" != Device ]] || continue
+        [[ ! -r "$supply/present" || "$(< "$supply/present")" == 1 ]] && return 0
+    done
+    return 1
+}
+
+poedeploy_apt_power_backend() {
+    local package
+    for package in tlp auto-cpufreq; do
+        if poedeploy_package_installed "$package" || systemctl is-active --quiet "$package.service"; then
+            return 1
+        fi
+    done
+    APT_STAGE_PACKAGES[poedash_power]=''
+    if command -v powerprofilesctl >/dev/null || command -v tuned-adm >/dev/null ||
+       poedeploy_package_installed tuned; then
+        return 0
+    fi
+    APT_STAGE_PACKAGES[poedash_power]='power-profiles-daemon'
+}
+
+poedeploy_apt_install_poedash() {
+    local -a packages name_flags=()
+    mapfile -t packages < <(poedeploy_poedash_apt_packages)
+    poedeploy_package_install "${packages[@]}" || return 1
+    poedeploy_apt_poedash_flags
+    [[ "$POEDASH_NAME" == PoeDash ]] || name_flags=(--name "$POEDASH_NAME")
+    install_bundled_dashboard_application PoeDash poedash --skip-deps --non-interactive \
+        "${name_flags[@]}" "${APT_POEDASH_FLAGS[@]}"
+    [[ "${FAILED_PACKAGES[*]}" != *PoeDash* ]] || return 1
+    if [[ " ${APT_POEDASH_FLAGS[*]} " == *' --no-integrate '* ]]; then
+        info 'Automatic startup requires Hyprland 0.55+ and a user-owned Lua configuration.'
+        info 'Start PoeDash from a Wayland session with ~/.local/bin/poedash start.'
+    else
+        info 'PoeDash is configured to start at the next Hyprland login.'
+    fi
+}
+
+poedeploy_apt_enable_poedash_power() {
+    local answer script="${XDG_CONFIG_HOME:-$HOME/.config}/poedash/scripts/power-control.py"
+    if [[ ! -r "$script" ]]; then
+        warning 'Select the PoeDash desktop dashboard section before enabling battery profiles.'
+        return 1
+    fi
+    poedeploy_apt_battery_present && poedeploy_apt_power_backend || return 1
+    ui_prompt answer 'Enable PoeDash automatic battery power profiles? [y/N]: ' || return 1
+    [[ "$answer" =~ ^([Yy]|[Yy][Ee][Ss])$ ]] || return 0
+    if [[ -n "${APT_STAGE_PACKAGES[poedash_power]}" ]]; then
+        poedeploy_package_install power-profiles-daemon || return 1
+    fi
+    /usr/bin/python3 "$script" enable
+}
+
+poedeploy_apt_display_manager() {
+    local config="${1:-/etc/X11/default-display-manager}"
+    local service="${2:-/etc/systemd/system/display-manager.service}" manager target
+    if [[ -L "$service" ]]; then
+        target=$(readlink -f -- "$service") || return 1
+        [[ -f "$target" && "${target##*/}" =~ ^[a-zA-Z0-9_.-]+\.service$ ]] || return 1
+        manager=${target##*/}
+        printf '%s\n' "${manager%.service}"
+        return 0
+    fi
+    [[ ! -e "$service" ]] || return 1
+    if [[ ! -e "$config" && ! -L "$config" ]]; then
+        printf '%s\n' none
+        return 0
+    fi
+    [[ -r "$config" ]] || return 1
+    manager=$(< "$config")
+    [[ "$manager" =~ ^/[a-zA-Z0-9._/-]+$ ]] || return 1
+    printf '%s\n' "${manager##*/}"
+}
+
+poedeploy_apt_setup_sddm() {
+    local manager answer
+    manager=$(poedeploy_apt_display_manager) || return 1
+    [[ "$manager" != sddm ]] || return 0
+    info "Current default login screen: $manager"
+    ui_prompt answer 'Use SDDM as the default login screen? [y/N]: ' || return 1
+    if [[ ! "$answer" =~ ^([Yy]|[Yy][Ee][Ss])$ ]]; then
+        SDDM_ACTION=skipped
+        return 0
+    fi
+    poedeploy_package_install sddm || return 1
+    if [[ "$(poedeploy_apt_display_manager)" != sddm ]]; then
+        info 'Select sddm in the distribution dialog.'
+        sudo dpkg-reconfigure --frontend=dialog sddm || return 1
+    fi
+    if [[ "$(poedeploy_apt_display_manager)" != sddm ]]; then
+        warning 'SDDM is installed, but the boot-time display manager did not change.'
+        SDDM_ACTION='default login screen unchanged'
+        return 0
+    fi
+    SDDM_ACTION='SDDM selected as default'
+}
+
+# Print the requested packages that still need to be installed. A missing
+# downloadable candidate makes the entire component unavailable.
+poedeploy_apt_missing_packages() {
+    local package
+    for package in "$@"; do
+        poedeploy_package_installed "$package" && continue
+        poedeploy_apt_packages_available "$package" || return 1
+        printf '%s\n' "$package"
+    done
+    return 0
+}
+
+poedeploy_apt_prepare_selection() {
+    local module package missing
+    local -a packages=() stage_packages=() transaction=()
+    local -A seen=()
+    if [[ "${SELECTED_SETUP_MODULES[poedash_power]:-false}" == true &&
+          "${SELECTED_SETUP_MODULES[poedash]:-false}" != true &&
+          ! -r "${XDG_CONFIG_HOME:-$HOME/.config}/poedash/scripts/power-control.py" ]]; then
+        poedeploy_repo_error 'Select the PoeDash desktop dashboard together with automatic battery profiles.'
+        return 1
+    fi
+    for module in "${SETUP_MODULE_IDS[@]}"; do
+        [[ "${SELECTED_SETUP_MODULES[$module]:-false}" == true ]] || continue
+        if [[ "$module" == hyprland ]] && command -v Hyprland >/dev/null; then continue; fi
+        read -ra stage_packages <<< "${APT_STAGE_PACKAGES[$module]:-}"
+        packages+=("${stage_packages[@]}")
+    done
+    if [[ "${SELECTED_SETUP_MODULES[applications]:-false}" == true ]]; then
+        for package in "${SELECTED_PACKAGES[@]}"; do
+            if [[ "$package" == @poedash ]]; then
+                mapfile -t stage_packages < <(poedeploy_poedash_apt_packages)
+                packages+=("${stage_packages[@]}")
+            elif [[ "$package" == flatpak:* ]]; then
+                poedeploy_flatpak_available "${package#flatpak:}" ||
+                    { poedeploy_repo_error "Flathub cannot resolve ${package#flatpak:}."; return 1; }
+            elif [[ "$package" == snap:firefox ]]; then
+                poedeploy_firefox_snap_available ||
+                    { poedeploy_repo_error 'The verified Firefox snap is unavailable.'; return 1; }
+            else
+                packages+=("$package")
+            fi
+        done
+    fi
+    missing=$(poedeploy_apt_missing_packages "${packages[@]}") || return 1
+    if [[ -n "$missing" ]]; then
+        while IFS= read -r package; do
+            [[ -z "${seen[$package]:-}" ]] || continue
+            seen[$package]=1
+            transaction+=("$package")
+        done <<< "$missing"
+    fi
+    poedeploy_apt_validate_transaction "${transaction[@]}"
+}
+
+poedeploy_apt_stage() {
+    local module="$1" package
+    local -a packages
+    case "$module" in
+        applications)
+            if (( ! ${#SELECTED_PACKAGES[@]} )); then
+                APPLICATIONS_ACTION='none selected'
+                return 0
+            fi
+            for package in "${SELECTED_PACKAGES[@]}"; do
+                if [[ "$package" == @poedash ]]; then
+                    poedeploy_apt_install_poedash || return 1
+                elif [[ "$package" == flatpak:* ]]; then
+                    poedeploy_flatpak_available "${package#flatpak:}" || return 1
+                    flatpak install --user --noninteractive flathub "${package#flatpak:}//stable" || return 1
+                    INSTALLED_PACKAGES+=("${package#flatpak:}")
+                elif [[ "$package" == snap:firefox ]]; then
+                    poedeploy_firefox_snap_available || return 1
+                    sudo snap install --channel=latest/stable firefox || return 1
+                    INSTALLED_PACKAGES+=(firefox)
+                else
+                    poedeploy_package_install "$package" || return 1
+                    INSTALLED_PACKAGES+=("$package")
+                fi
+            done
+            APPLICATIONS_ACTION="${#INSTALLED_PACKAGES[@]} installed or already present"
+            ;;
+        sddm) poedeploy_apt_setup_sddm ;;
+        sddm_theme) poedeploy_apt_install_sddm_theme ;;
+        nvidia) poedeploy_apt_install_nvidia ;;
+        nvidia_initramfs) poedeploy_apt_repair_nvidia_initramfs ;;
+        hyprland)
+            if ! command -v Hyprland >/dev/null; then
+                read -ra packages <<< "${APT_STAGE_PACKAGES[hyprland]}"
+                poedeploy_package_install "${packages[@]}" || return 1
+            fi
+            poedeploy_apt_seed_hyprland
+            ;;
+        ml4w) poedeploy_setup_ml4w_apt ;;
+        matebook_audio) setup_matebook_audio ;;
+        poedash) poedeploy_apt_install_poedash ;;
+        poedash_power) poedeploy_apt_enable_poedash_power ;;
+        browser) ensure_command_dependencies xdg-settings:xdg-utils && select_default_browser ;;
+        shares) configure_network_shares ;;
+        *)
+            read -ra packages <<< "${APT_STAGE_PACKAGES[$module]:-}"
+            (( ${#packages[@]} )) || return 1
+            poedeploy_package_install "${packages[@]}" || return 1
+            case "$module" in
+                timeshift) info 'Open Timeshift to choose a snapshot filesystem and mode.' ;;
+                gpu) info 'Mesa packages are installed. Kernel drivers and firmware remain managed by your distribution.' ;;
+                network) info 'Review NetworkManager connections before moving interfaces from an existing network service.' ;;
+            esac
+            ;;
+    esac
+}
+
+poedeploy_poedash_apt_packages() {
+    cat "$SCRIPT_DIR/apps/poedash/apt-packages.txt"
+}
+
+poedeploy_apt_show_capabilities() {
+    local module
+    printf '\nAvailable APT sections\n'
+    for module in "${SETUP_MODULE_IDS[@]}"; do
+        printf '  - %s\n' "${SETUP_MODULE_LABELS[$module]}"
+    done
+    if (( ${#APPLICATIONS[@]} )); then
+        printf '\nAvailable optional applications\n'
+        printf '  - %s\n' "${!APPLICATIONS[@]}" | LC_ALL=C sort
+    fi
+    printf '\nUnavailable on this system\n'
+    printf '  - %s\n' "${APT_UNAVAILABLE[@]}"
+}
+
+poedeploy_apt_choose_applications() {
+    local app answer
+    local -a names=()
+    mapfile -t names < <(printf '%s\n' "${!APPLICATIONS[@]}" | sort)
+    for app in "${names[@]}"; do
+        ui_prompt answer "Install $app? [y/N]: " || return 1
+        if [[ "$answer" =~ ^([Yy]|[Yy][Ee][Ss])$ ]]; then
+            SELECTED_APPS+=("$app")
+            SELECTED_PACKAGES+=("${APPLICATIONS[$app]}")
+        fi
+    done
 }

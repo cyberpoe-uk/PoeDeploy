@@ -1,12 +1,12 @@
 # UKI and Secure Boot
 
-On UEFI systems using systemd-boot, PoeDeploy can create a normal UKI for each installed kernel under the boot partition's `EFI/Linux` directory. It discovers the boot partition with `bootctl`, preserves the existing kernel arguments, adds the options required by Plymouth, backs up an existing `/etc/kernel/cmdline`, and keeps the existing traditional initramfs and loader entries intact. The proposed persistent command line is displayed with an explanation before the privileged write.
+On Arch systems booted in UEFI mode using systemd-boot, PoeDeploy can create a normal UKI for each installed kernel under the boot partition's `EFI/Linux` directory. It discovers the boot partition with `bootctl`, preserves the existing kernel arguments, adds the options required by Plymouth, backs up an existing `/etc/kernel/cmdline`, and keeps the existing traditional initramfs and loader entries intact. The proposed persistent command line is displayed with an explanation before the privileged write.
 
 After generating the UKIs, PoeDeploy verifies that they are PE executables and asks for a reboot through the new UKI entry. Secure Boot configuration remains blocked until a later run confirms that the current system was successfully booted from a UKI. Mkinitcpio preset backups are stored beside the originals with the `.poedeploy.bak` suffix.
 
 Secure Boot configuration is optional and uses `sbctl`. PoeDeploy requires separate typed confirmation before creating keys, enrolling keys, or signing EFI files. New key enrollment is only attempted when the firmware reports Setup Mode, and Microsoft certificates are included with `sbctl enroll-keys --microsoft`.
 
-PoeDeploy builds configured UKIs before signing systemd-boot and the final UKIs, then runs `sbctl verify`. Firmware configuration and recovery knowledge are still the administrator's responsibility.
+PoeDeploy builds configured UKIs before signing the active systemd-boot loader and locally configured UKIs, then runs `sbctl verify`. The signer uses local preset paths and does not scan the ESP for signing targets. Firmware configuration and recovery knowledge are still the administrator's responsibility.
 
 The UKI contains two distinct splash stages. Its PE `.splash` section is a static
 firmware image shown by `systemd-stub`. PoeDeploy replaces the default Arch image
@@ -42,11 +42,12 @@ checks the current loader and identified fallback copies on the ESP. Discovery
 uses targeted `bootctl` path queries and the embedded systemd-boot `LoaderInfo`
 marker in the EFI binaries, not the full `bootctl status` report. The marker only
 identifies the product. Signatures are still checked separately with `sbctl`.
-The Secure Boot setup section registers and signs these identified copies,
-including `EFI/BOOT/BOOTX64.EFI`. PoeDeploy does not register or separately sign
-standalone `/boot/vmlinuz-*` kernels. Its signing commands target bootloaders and UKIs.
+The Secure Boot setup section registers the active loader, locally configured
+UKIs and the systemd-boot binaries under `/usr/lib`. Shared fallback copies
+are verified separately. Standalone `/boot/vmlinuz-*` kernels are outside the
+automatic signing workflow.
 After an already-enabled Secure Boot system rebuilds its UKIs, PoeDeploy can also
-automatically sign and register an unsigned identified systemd-boot fallback. It
+automatically re-sign an unsigned identified systemd-boot fallback already registered with the local sbctl database. It
 first verifies the active loader and current UKI against the existing signing key
 and confirms the current UKI's Plymouth configuration. It never signs an unknown
 fallback merely because its filename matches, and does not reopen key enrollment.
