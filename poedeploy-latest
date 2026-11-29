@@ -46,6 +46,7 @@ ensure_git_dependency() {
         [[ -n "$repos" ]] || exit 1
         temp=$(mktemp -d -t poedeploy-bootstrap-repos-XXXXXXXX) || exit 1
         trap 'sudo rm -rf -- "$temp"' EXIT
+        chmod 0755 "$temp" || exit 1
         sudo pacman --dbpath "$temp" --logfile /dev/null -Sy --noconfirm || exit 1
         pacman --dbpath "$temp" -Si git >/dev/null || exit 1
     ); then

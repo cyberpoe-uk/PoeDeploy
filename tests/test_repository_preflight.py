@@ -49,7 +49,7 @@ pacman() {
     printf '%s\n' "$*" >> "$CALLS"
     [[ "$1" == --dbpath && "$2" == /tmp/poedeploy-repos-* ]] || return 99
     case " $* " in
-        *" -Sy "*) [[ "$MODE" != refresh_failed ]] ;;
+        *" -Sy "*) [[ "$MODE" != refresh_failed && $(stat -c '%a' "$2") == 755 ]] ;;
         *" -Sl "*) [[ "$MODE" != no_index ]] ;;
         *" -Si "*) [[ "$MODE" != missing ]] ;;
         *" -Sp "*) [[ "$MODE" != unresolved ]] ;;
