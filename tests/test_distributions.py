@@ -378,6 +378,8 @@ poedeploy_apt_enable_poedash_power() { echo BATTERY; }
     def test_debian_and_kali_ml4w_resolve_native_applet_names(self):
         self.shell(r'''
 Hyprland() { echo 'Hyprland 0.57.0'; }
+dpkg() { [[ "$*" == '--compare-versions 0.57.0 ge 0.57.0' ]]; }
+poedeploy_ml4w_walker_supported() { return 1; }
 poedeploy_package_installed() { return 1; }
 poedeploy_apt_packages_available() { [[ "$POE_OS_ID" == kali ]]; }
 POE_OS_ID=debian
@@ -477,6 +479,9 @@ detect_bootloader
         with tempfile.TemporaryDirectory() as tmp:
             output = self.shell(r'''
 source ./poedeploy-latest
+apt-get() { exit 94; }
+apt-cache() { exit 95; }
+dpkg-query() { exit 96; }
 curl() {
     [[ " $* " == *" /"* && "$*" == *'/refs/heads/main'* ]] || return 91
     printf '%s\n' 'archive downloaded'

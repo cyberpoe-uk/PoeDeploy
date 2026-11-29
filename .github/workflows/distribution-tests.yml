@@ -47,22 +47,26 @@ jobs:
       - name: Install test tools in the container
         run: |
           if [[ "$EXPECTED_BACKEND" == pacman ]]; then
-            pacman -Syu --needed --noconfirm git python jq binutils iproute2 file procps-ng util-linux unzip
+            pacman -Syu --needed --noconfirm git python jq binutils diffutils iproute2 file procps-ng psmisc util-linux unzip
           else
             apt-get -o APT::Update::Error-Mode=any update
-            apt-get install -y --no-install-recommends git python3 jq binutils iproute2 file procps util-linux unzip ca-certificates
+            apt-get install -y --no-install-recommends git python3 jq binutils diffutils iproute2 file procps psmisc util-linux unzip ca-certificates
           fi
           # The fingerprint workflow test mocks sudo and checks only PAM file presence.
           touch /etc/pam.d/sddm
+          useradd --create-home poedeploy-ci
       - uses: actions/checkout@v4
       - name: Test installer and dashboard
         run: |
-          export XDG_STATE_HOME="$(mktemp -d)"
-          find installer ui apps/poedash -name '*.sh' -exec bash -n {} \;
+          find installer ui apps/poedash -name '*.sh' -print0 | xargs -0 -n 1 bash -n
           bash -n poedeploy.sh
           bash -n poedeploy-latest
-          python3 -m unittest discover -s tests -v
-          python3 -m unittest discover -s apps/poedash/tests -v
+          runuser -u poedeploy-ci -- bash -euc '
+            export XDG_STATE_HOME="$(mktemp -d)"
+            trap '\''rm -rf -- "$XDG_STATE_HOME"'\'' EXIT
+            python3 -m unittest discover -s tests -v
+            python3 -m unittest discover -s apps/poedash/tests -v
+          '
       - name: Check real repository preflight without installing packages
         run: |
           set -Eeuo pipefail
