@@ -29,6 +29,37 @@ poedeploy_ml4w_apt_packages() {
     printf '%s\n' "hyprland hyprland-guiutils hypridle hyprlock hyprpicker hyprsunset hyprpolkitagent xdg-desktop-portal-hyprland xdg-desktop-portal-gtk kitty gum jq rsync nwg-look nwg-displays fastfetch pipx python3-gi python3-cairo python3-gi-cairo gir1.2-gtk-4.0 gir1.2-adw-1 libglib2.0-bin gsettings-desktop-schemas fontconfig fonts-jetbrains-mono waybar quickshell rofi sway-notification-center $network_applet wl-clipboard cliphist grim slurp xdg-user-dirs brightnessctl pavucontrol imagemagick libnotify-bin fonts-font-awesome qml6-module-qt5compat-graphicaleffects qml6-module-qt-labs-folderlistmodel qml6-module-qtquick-controls qml6-module-qtquick-layouts qml6-module-qtquick-effects qml6-module-qtquick-shapes git curl ca-certificates python3 lua5.4 cargo build-essential pkg-config libssl-dev liblz4-dev libwayland-dev ${walker_packages}"
 }
 
+poedeploy_ml4w_apt_install_plan() {
+    local missing
+    missing=$(poedeploy_apt_missing_packages "$@") || return 1
+    [[ -n "$missing" ]] || return 0
+    local -a packages
+    mapfile -t packages <<< "$missing"
+    poedeploy_apt_desktop_install_plan "${packages[@]}"
+}
+
+poedeploy_ml4w_apt_install_packages() {
+    local plan
+    plan=$(poedeploy_ml4w_apt_install_plan "$@") || return 1
+    if ! grep -Eq '^(Remv|Purg) ' <<< "$plan"; then
+        poedeploy_package_install "$@"
+        return $?
+    fi
+    if [[ ! -t 0 ]]; then
+        poedeploy_repo_error 'ML4W requires an interactive terminal to confirm APT removals.'
+        return 1
+    fi
+
+    local missing
+    local -a packages
+    missing=$(poedeploy_apt_missing_packages "$@") || return 1
+    [[ -n "$missing" ]] || return 0
+    mapfile -t packages <<< "$missing"
+    info 'APT needs to remove packages to install ML4W. Review the changes and confirm in APT to proceed.'
+    sudo apt-get -o APT::Get::Assume-Yes=false -o APT::Get::Trivial-Only=false \
+        --no-install-recommends install -- "${packages[@]}" </dev/tty >/dev/tty 2>&1
+}
+
 poedeploy_setup_ml4w_apt() {
     local answer package_list theme_package
     [[ -r "$SCRIPT_DIR/installer/ml4w-apt.py" ]] ||
@@ -96,7 +127,7 @@ poedeploy_deploy_ml4w_apt() (
         "$workspace/ml4w.tar.gz" || return 1
 
     local tools="$HOME/.config/ml4w/poedeploy-bin"
-    poedeploy_package_install "$@" || return 1
+    poedeploy_ml4w_apt_install_packages "$@" || return 1
     if ! poedeploy_ml4w_install_nerd_font "$workspace"; then
         warning 'JetBrainsMono Nerd Font could not be installed. Kitty can use the APT JetBrains Mono font.'
     fi
