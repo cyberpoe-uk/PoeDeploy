@@ -279,6 +279,7 @@ SELECTED_SETUP_MODULES=([timeshift]=true [applications]=true)
 SELECTED_PACKAGES=(vlc vlc)
 poedeploy_package_installed() { return 1; }
 poedeploy_apt_packages_available() { return 0; }
+poedeploy_apt_plan_with_removals() { printf 'simulate %s\n' "$*"; }
 poedeploy_apt_validate_transaction() { printf 'simulate %s\n' "$*"; }
 sudo() { printf 'apply %s\n' "$*"; }
 poedeploy_apt_prepare_selection
@@ -290,6 +291,44 @@ run_setup_module applications
             "simulate timeshift vlc", "simulate vlc",
             "apply apt-get -y --no-remove --no-install-recommends install -- vlc",
         ])
+
+    def test_shared_apt_install_combines_desktop_and_app_before_applying(self):
+        output = self.shell(r'''
+POE_BACKEND=apt
+POE_OS_ID=kali
+SETUP_MODULE_IDS=(ml4w sddm applications)
+SELECTED_SETUP_MODULES=([ml4w]=true [sddm]=true [applications]=true)
+APT_STAGE_PACKAGES[ml4w]='hyprland'
+SELECTED_PACKAGES=(vlc)
+poedeploy_package_installed() { return 1; }
+poedeploy_apt_packages_available() { return 0; }
+poedeploy_ml4w_apt_selected_packages() { printf '%s\n' "$@" unzip; }
+poedeploy_apt_display_manager() { echo lightdm; }
+sudo() {
+    case "$1" in
+        apt-get)
+            [[ "$*" == 'apt-get -s --no-install-recommends install -- hyprland unzip sddm vlc' ]] || exit 91
+            if [[ "$remove_qt" == yes ]]; then echo 'Remv old-qt [1]'; fi
+            ;;
+        debconf-set-selections)
+            IFS= read -r setting
+            [[ "$setting" == 'sddm shared/default-x-display-manager select lightdm' ]] || exit 92
+            ;;
+        env)
+            [[ "$remove_qt" == no ]] || exit 93
+            [[ "$*" == 'env DEBIAN_FRONTEND=noninteractive apt-get -y --no-remove --no-install-recommends install -- hyprland unzip sddm vlc' ]] || exit 94
+            echo 'applied shared transaction'
+            ;;
+        *) exit 95 ;;
+    esac
+}
+remove_qt=no
+poedeploy_apt_prepare_selection apply
+remove_qt=yes
+if poedeploy_apt_prepare_selection apply </dev/null; then exit 96; fi
+''')
+        self.assertEqual(output.count("applied shared transaction"), 1)
+        self.assertIn("An interactive terminal is required", output)
 
     def test_provider_resolution_prefers_apt_and_filters_installed_apps(self):
         self.shell(r'''
@@ -305,7 +344,7 @@ poedeploy_apt_profile
 [[ -z "${APPLICATIONS[Thunderbird\ (APT)]:-}" ]]
 SELECTED_SETUP_MODULES=([applications]=true)
 SELECTED_PACKAGES=(flatpak:org.gimp.GIMP snap:firefox)
-poedeploy_apt_validate_transaction() { [[ $# == 0 ]]; }
+poedeploy_apt_plan_with_removals() { [[ $# == 0 ]]; }
 poedeploy_apt_prepare_selection
 poedeploy_flatpak_available() { return 1; }
 if poedeploy_apt_prepare_selection; then exit 91; fi
@@ -324,7 +363,7 @@ poedeploy_apt_profile
 [[ "${APPLICATIONS[Proton\ VPN\ (APT)]}" == proton-vpn-gtk-app ]]
 SELECTED_SETUP_MODULES=([applications]=true)
 SELECTED_PACKAGES=(proton-vpn-gtk-app snap:code)
-poedeploy_apt_validate_transaction() { [[ "$*" == 'proton-vpn-gtk-app network-manager gnome-keyring' ]]; }
+poedeploy_apt_plan_with_removals() { [[ "$*" == 'proton-vpn-gtk-app network-manager gnome-keyring' ]]; }
 poedeploy_apt_prepare_selection
 poedeploy_package_install() { [[ "$*" == 'proton-vpn-gtk-app network-manager gnome-keyring' ]]; }
 sudo() { [[ "$*" == 'snap install --channel=latest/stable --classic code' ]]; }
@@ -349,7 +388,7 @@ poedeploy_apt_profile
 [[ "${APPLICATIONS[LocalSend\ (enable\ Flathub)]}" == enable-flathub:com.localsend.localsend_app ]]
 SELECTED_SETUP_MODULES=([applications]=true)
 SELECTED_PACKAGES=(vendor:code enable-flathub:com.localsend.localsend_app)
-poedeploy_apt_validate_transaction() { [[ "$*" == 'curl ca-certificates gpg flatpak' ]]; }
+poedeploy_apt_plan_with_removals() { [[ "$*" == 'curl ca-certificates gpg flatpak' ]]; }
 poedeploy_apt_prepare_selection
 ui_prompt() { printf -v "$1" n; }
 sudo() { exit 99; }

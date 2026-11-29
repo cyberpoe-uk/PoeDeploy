@@ -35,7 +35,7 @@ poedeploy_ml4w_apt_install_plan() {
     [[ -n "$missing" ]] || return 0
     local -a packages
     mapfile -t packages <<< "$missing"
-    poedeploy_apt_desktop_install_plan "${packages[@]}"
+    poedeploy_apt_plan_with_removals "${packages[@]}"
 }
 
 poedeploy_ml4w_apt_install_packages() {
@@ -60,27 +60,28 @@ poedeploy_ml4w_apt_install_packages() {
         --no-install-recommends install -- "${packages[@]}" </dev/tty >/dev/tty 2>&1
 }
 
-poedeploy_setup_ml4w_apt() {
-    local answer package_list theme_package
-    [[ -r "$SCRIPT_DIR/installer/ml4w-apt.py" ]] ||
-        { warning 'The ML4W deploy helper is missing from this checkout. Restart from a complete checkout.'; return 1; }
-    local -a packages
-    package_list=$(poedeploy_ml4w_apt_packages) || return 1
-    read -ra packages <<< "$package_list"
-    if poedeploy_apt_packages_available unzip >/dev/null 2>&1; then
-        packages+=(unzip)
-    fi
-    for theme_package in bibata-cursor-theme papirus-icon-theme adwaita-icon-theme-legacy arc-theme; do
+poedeploy_ml4w_apt_selected_packages() {
+    local theme_package
+    printf '%s\n' "$@"
+    for theme_package in unzip bibata-cursor-theme papirus-icon-theme adwaita-icon-theme-legacy arc-theme; do
         if poedeploy_apt_packages_available "$theme_package" >/dev/null 2>&1; then
-            packages+=("$theme_package")
-        else
-            info "$theme_package is unavailable in the configured APT repositories."
+            printf '%s\n' "$theme_package"
         fi
     done
     if [[ "${POE_OS_ID:-}" == kali ]] &&
        poedeploy_apt_packages_available adw-gtk3-kali >/dev/null 2>&1; then
-        packages+=(adw-gtk3-kali)
+        printf '%s\n' adw-gtk3-kali
     fi
+}
+
+poedeploy_setup_ml4w_apt() {
+    local answer package_list
+    [[ -r "$SCRIPT_DIR/installer/ml4w-apt.py" ]] ||
+        { warning 'The ML4W deploy helper is missing from this checkout. Restart from a complete checkout.'; return 1; }
+    local -a packages base_packages
+    package_list=$(poedeploy_ml4w_apt_packages) || return 1
+    read -ra base_packages <<< "$package_list"
+    mapfile -t packages < <(poedeploy_ml4w_apt_selected_packages "${base_packages[@]}")
     [[ "${XDG_CONFIG_HOME:-$HOME/.config}" == "$HOME/.config" ]] ||
         { warning 'This ML4W release requires the default ~/.config location.'; return 1; }
     info 'Install the current stable ML4W desktop configuration and build Matugen and awww from upstream sources.'

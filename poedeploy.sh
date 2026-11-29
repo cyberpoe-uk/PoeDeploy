@@ -4747,7 +4747,7 @@ main() {
     fi
 
     if [[ "${POE_BACKEND:-pacman}" == apt ]]; then
-        poedeploy_apt_prepare_selection 2>&1 | tee -a "$POEDEPLOY_LOG" || return 1
+        poedeploy_apt_prepare_selection apply 2>&1 | tee -a "$POEDEPLOY_LOG" || return 1
     else
         poedeploy_prepare_arch_repositories || return 1
         pd_logger_init

@@ -574,25 +574,25 @@ poedeploy_apt_display_manager() {
     printf '%s\n' "${manager##*/}"
 }
 
-# Simulate a separately confirmed desktop transaction.
-poedeploy_apt_desktop_install_plan() {
+# Simulate an APT transaction that may require explicit removal consent.
+poedeploy_apt_plan_with_removals() {
     local plan
     (( $# )) || return 0
     poedeploy_apt_packages_available "$@" || return 1
     plan=$(LC_ALL=C sudo apt-get -s --no-install-recommends install -- "$@") || return 1
     if grep -Eq '^(Remv|Purg) (lightdm|sddm)([ :]|$)' <<< "$plan"; then
-        poedeploy_repo_error 'The desktop transaction would remove an installed login manager.'
+        poedeploy_repo_error 'The APT transaction would remove an installed login manager.'
         return 1
     fi
     if grep -Eq '^(Inst|Conf|Remv|Purg) (grub[^ :]*|shim[^ :]*|systemd-boot[^ :]*|linux-image[^ :]*|linux-base|mokutil|efibootmgr|fwupd[^ :]*|initramfs-tools[^ :]*|dracut[^ :]*)([ :]|$)' <<< "$plan"; then
-        poedeploy_repo_error 'The desktop transaction includes boot packages. Resolve that transaction separately before using PoeDeploy.'
+        poedeploy_repo_error 'The APT transaction includes boot packages. Resolve that transaction separately before using PoeDeploy.'
         return 1
     fi
     printf '%s\n' "$plan"
 }
 
 poedeploy_apt_sddm_install_plan() {
-    poedeploy_apt_desktop_install_plan sddm
+    poedeploy_apt_plan_with_removals sddm
 }
 
 poedeploy_apt_setup_sddm() {
@@ -642,7 +642,7 @@ poedeploy_apt_missing_packages() {
 }
 
 poedeploy_apt_prepare_selection() {
-    local module package missing
+    local action="${1:-check}" module package missing
     local -a packages=() stage_packages=() transaction=()
     local -A seen=()
     if [[ "${SELECTED_SETUP_MODULES[poedash_power]:-false}" == true &&
@@ -656,8 +656,7 @@ poedeploy_apt_prepare_selection() {
         if [[ "$module" == hyprland ]] && command -v Hyprland >/dev/null; then continue; fi
         read -ra stage_packages <<< "${APT_STAGE_PACKAGES[$module]:-}"
         if [[ "$module" == ml4w ]]; then
-            poedeploy_ml4w_apt_install_plan "${stage_packages[@]}" >/dev/null || return 1
-            continue
+            mapfile -t stage_packages < <(poedeploy_ml4w_apt_selected_packages "${stage_packages[@]}")
         fi
         packages+=("${stage_packages[@]}")
     done
@@ -690,14 +689,42 @@ poedeploy_apt_prepare_selection() {
         while IFS= read -r package; do
             [[ -z "${seen[$package]:-}" ]] || continue
             seen[$package]=1
-            if [[ "$package" == sddm ]]; then
-                poedeploy_apt_sddm_install_plan >/dev/null || return 1
-                continue
-            fi
             transaction+=("$package")
         done <<< "$missing"
     fi
-    poedeploy_apt_validate_transaction "${transaction[@]}"
+    if [[ "$action" == apply ]]; then
+        poedeploy_apt_apply_selection "${transaction[@]}"
+    else
+        poedeploy_apt_plan_with_removals "${transaction[@]}"
+    fi
+}
+
+poedeploy_apt_apply_selection() {
+    local plan manager
+    local -a options=(-y --no-remove)
+    (( $# )) || return 0
+    printf 'Shared APT selection: %s\n' "$*"
+    plan=$(poedeploy_apt_plan_with_removals "$@") || return 1
+    if grep -Eq '^(Remv|Purg) ' <<< "$plan"; then
+        if [[ ! -t 0 ]]; then
+            poedeploy_repo_error 'An interactive terminal is required to confirm APT removals.'
+            return 1
+        fi
+        info 'Review the shared APT changes and confirm any removals to proceed.'
+        options=(-o APT::Get::Assume-Yes=false -o APT::Get::Trivial-Only=false)
+    fi
+    if [[ " $* " == *' sddm '* ]]; then
+        manager=$(poedeploy_apt_display_manager) || return 1
+        if [[ "$manager" != none && "$manager" != sddm ]]; then
+            printf 'sddm shared/default-x-display-manager select %s\n' "$manager" |
+                sudo debconf-set-selections || return 1
+        fi
+    fi
+    if [[ " $* " == *' code '* ]]; then
+        printf '%s\n' 'code code/add-microsoft-repo boolean false' |
+            sudo debconf-set-selections || return 1
+    fi
+    sudo env DEBIAN_FRONTEND=noninteractive apt-get "${options[@]}" --no-install-recommends install -- "$@"
 }
 
 poedeploy_apt_enable_xfce_tap_to_click() {
