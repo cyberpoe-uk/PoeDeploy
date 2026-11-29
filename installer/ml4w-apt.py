@@ -10,6 +10,8 @@ import tempfile
 
 
 DESKTOP = ('hypr', 'ml4w', 'matugen', 'quickshell', 'waybar', 'rofi', 'swaync')
+SETTINGS_DIR = 'ml4w-dotfiles-settings'
+SETTINGS_PROFILE = Path('com.ml4w.dotfiles/settings.json')
 TOOLS = ('matugen', 'awww', 'awww-daemon')
 BIBATA_CURSOR = Path('/usr/share/icons/Bibata-Modern-Ice/cursors/left_ptr')
 PAPIRUS_DARK = Path('/usr/share/icons/Papirus-Dark/index.theme')
@@ -209,6 +211,25 @@ def stage_terminal_art(desktop, bashrc):
     return True
 
 
+def stage_settings_profile(desktop, config):
+    source = desktop / SETTINGS_DIR
+    if not (source / SETTINGS_PROFILE).is_file():
+        print('ML4W Settings profile is absent from the selected release.')
+        return False
+    current = config / SETTINGS_DIR
+    profile = current / SETTINGS_PROFILE
+    if current.is_symlink() or (current.exists() and not current.is_dir()) or profile.exists():
+        return False
+    if profile.is_symlink() or profile.parent.is_symlink():
+        return False
+    data = json.loads((source / SETTINGS_PROFILE).read_text())
+    if not isinstance(data, list) or not data:
+        raise RuntimeError('The bundled ML4W Settings profile has no settings groups.')
+    if current.is_dir():
+        overlay_config(current, source)
+    return True
+
+
 def deploy(archive, tools, home, release, commit, walker_ready=False):
     config = home / '.config'
     config.mkdir(exist_ok=True)
@@ -220,7 +241,7 @@ def deploy(archive, tools, home, release, commit, walker_ready=False):
         prefix = f'dotfiles-{commit}/dotfiles/.config/'
         with tarfile.open(archive, 'r:gz') as source:
             members = [m for m in source.getmembers()
-                       if m.name.startswith(prefix) and m.name[len(prefix):].split('/')[0] in (*DESKTOP, 'kitty', 'gtk-3.0', 'gtk-4.0', 'fastfetch')]
+                       if m.name.startswith(prefix) and m.name[len(prefix):].split('/')[0] in (*DESKTOP, SETTINGS_DIR, 'kitty', 'gtk-3.0', 'gtk-4.0', 'fastfetch')]
             if any(not (m.isdir() or m.isfile()) for m in members):
                 raise RuntimeError('Unexpected archive link or special file in ML4W configuration.')
             source.extractall(staging, members=members, filter='data')
@@ -229,6 +250,8 @@ def deploy(archive, tools, home, release, commit, walker_ready=False):
             raise RuntimeError('The ML4W archive is missing desktop files.')
         paths = (*DESKTOP, 'kitty') if stage_kitty_config(desktop, config) else DESKTOP
         paths += stage_gtk_settings(desktop, config)
+        if stage_settings_profile(desktop, config):
+            paths += (SETTINGS_DIR,)
         targets = {name: config / name for name in paths}
         bashrc = home / '.bashrc'
         if stage_terminal_art(desktop, bashrc):

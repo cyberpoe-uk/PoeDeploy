@@ -44,6 +44,9 @@ class ML4WAptTests(unittest.TestCase):
         (upstream / 'ml4w/scripts/ml4w-autostart').write_text('ml4w-walker start &\n')
         (upstream / 'fastfetch').mkdir()
         (upstream / 'fastfetch/config.jsonc').write_text('{"logo": {"source": "~/.config/ml4w/assets/ml4w.png"}}')
+        profile = upstream / ML4W.SETTINGS_DIR / ML4W.SETTINGS_PROFILE
+        profile.parent.mkdir(parents=True)
+        profile.write_text('[{"group": "Waybar", "settings": []}]\n')
         self.archive = self.root / 'ml4w.tar.gz'
         with tarfile.open(self.archive, 'w:gz') as target:
             target.add(self.root / source_root, arcname=source_root)
@@ -91,6 +94,20 @@ class ML4WAptTests(unittest.TestCase):
         self.assertIn('ml4w.png', (self.config / 'ml4w/fastfetch.jsonc').read_text())
         self.assertIn('alias sample=true', next(self.config.glob('.poedeploy-ml4w/backup-*/.bashrc')).read_text())
         subprocess.run(['bash', '-n', bashrc], check=True)
+
+    def test_settings_profile_is_installed_and_existing_profiles_are_preserved(self):
+        settings = self.config / ML4W.SETTINGS_DIR
+        custom = settings / 'custom/settings.json'
+        custom.parent.mkdir(parents=True)
+        custom.write_text('[]\n')
+        with patch.object(ML4W.subprocess, 'run'):
+            ML4W.deploy(self.archive, self.tools, self.home, self.release, self.commit)
+            profile = settings / ML4W.SETTINGS_PROFILE
+            self.assertEqual(json.loads(profile.read_text())[0]['group'], 'Waybar')
+            profile.write_text('[{"group": "My settings"}]\n')
+            ML4W.deploy(self.archive, self.tools, self.home, self.release, self.commit)
+        self.assertEqual(json.loads(custom.read_text()), [])
+        self.assertEqual(json.loads(profile.read_text())[0]['group'], 'My settings')
 
     def test_welcome_hyprmod_install_falls_back_without_gum_and_holds_terminal(self):
         desktop = self.root / 'dotfiles-fixture'
