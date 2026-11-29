@@ -19,7 +19,7 @@ independently of this profile.
 | SDDM | Existing setup and themes | Native package, optional switch, and ML4W theme for Qt 6 | Same as Debian | Same as Debian |
 | Timeshift and zram | Timeshift module | Native packages. Timeshift includes `btrfs-progs` on Btrfs root filesystems. | Same as Debian | Same as Debian |
 | GPU | Existing NVIDIA support | Mesa and opt-in `nvidia-driver` when the distribution recommends it, with initramfs repair | Same as Debian. NVIDIA 550 tested manually on RTX 3080. | Mesa and opt-in desktop driver selected by `ubuntu-drivers`. Mocked coverage only. |
-| Optional apps and browser | Existing repository and AUR catalogue | Curated APT apps, Flathub fallbacks and Firefox Snap | Same as Debian | Same as Debian |
+| Optional apps and browser | Existing repository and AUR catalogue | Curated APT apps, selected Flathub fallbacks and verified Snap packages | Same as Debian | Same as Debian |
 | Plymouth, UKI and Secure Boot | Existing Arch workflows with scoped EFI signing | Unavailable | Unavailable | Unavailable |
 | System upgrade, AUR and third-party repositories | Existing Arch workflows | Handled outside PoeDeploy | Same as Debian | Same as Debian |
 
@@ -39,20 +39,24 @@ The menu skips already-installed package-only sections and apps it can
 identify. Optional app labels show the source selected during planning.
 PoeDeploy prefers native APT packages and can use an existing user-level
 Flathub remote or an existing Snap service. The optional catalog includes
-Spotify, Visual Studio Code and Proton VPN. Spotify can use Flathub when APT
+Spotify, Visual Studio Code, Proton VPN and LocalSend. If no configured
+provider can supply the selected app, PoeDeploy can ask to add the relevant
+vendor APT repository or user-level Flathub for LocalSend. New APT sources
+use scoped, fingerprint-checked keys. Spotify can use Flathub when APT
 has no candidate. PoeDeploy verifies Snap Store IDs for Firefox, Spotify,
 Visual Studio Code and Proton VPN. The VS Code APT candidate must come from
 Microsoft's repository. The official VS Code snap uses classic confinement.
 The native Proton VPN option also checks NetworkManager and GNOME Keyring.
-Flathub and Snap must already be configured.
+Snap must already be configured.
 
 Pacman preflight uses a temporary sync database to check mirror access,
 candidate packages and dependency resolution. The normal Arch upgrade path
 continues to manage its live database. AUR and external upstream installers have
 their own package sources and behavior.
 
-The APT profile leaves partitioning, EFI files, signing keys and initramfs
-configuration to the distribution. The SDDM stage asks before installing
+The APT profile leaves partitioning, EFI files and signing keys to the
+distribution. The Debian/Kali NVIDIA stage can repair modesetting and rebuild
+the running kernel’s initramfs. The SDDM stage asks before installing
 or changing the default and uses the distribution's display-manager selector.
 SDDM and NetworkManager packages can configure services through their native
 package scripts. Login switching still needs a disposable desktop VM test. Select snapshot

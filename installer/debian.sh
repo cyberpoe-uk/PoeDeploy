@@ -298,6 +298,12 @@ poedeploy_apt_profile() {
                 label="$app (Snap)"
                 if [[ "$snap_name" == code ]]; then label="$app (Snap, classic)"; fi
                 APPLICATIONS[$label]="snap:$snap_name"
+            elif poedeploy_apt_vendor_spec "$package" >/dev/null &&
+                 poedeploy_apt_missing_packages curl ca-certificates gpg >/dev/null 2>&1; then
+                APPLICATIONS["$app (enable vendor APT repository)"]="vendor:$package"
+            elif [[ "$package" == localsend ]] &&
+                 poedeploy_apt_missing_packages flatpak >/dev/null 2>&1; then
+                APPLICATIONS['LocalSend (enable Flathub)']='enable-flathub:com.localsend.localsend_app'
             elif [[ "$package" == code ]]; then
                 APT_UNAVAILABLE+=('Visual Studio Code requires the official Microsoft APT repository or a working Snap service. Setup: https://code.visualstudio.com/docs/setup/linux')
             elif [[ "$package" == spotify-client ]]; then
@@ -353,21 +359,108 @@ poedeploy_apt_app_packages() {
 
 poedeploy_apt_app_source_allowed() {
     [[ "$1" == code ]] || return 0
-    local candidate sources
-    candidate=$(LC_ALL=C apt-cache policy code | awk '$1 == "Candidate:" { print $2; exit }') || return 1
+    poedeploy_apt_candidate_from code https://packages.microsoft.com/repos/code main
+}
+
+poedeploy_apt_candidate_from() {
+    local package="$1" expected_uri="$2" component="$3" candidate sources
+    candidate=$(LC_ALL=C apt-cache policy "$package" | awk '$1 == "Candidate:" { print $2; exit }') || return 1
     [[ -n "$candidate" && "$candidate" != '(none)' ]] || return 1
-    sources=$(LC_ALL=C apt-cache madison code) || return 1
-    awk -F '|' -v candidate="$candidate" '
+    sources=$(LC_ALL=C apt-cache madison "$package") || return 1
+    awk -F '|' -v candidate="$candidate" -v uri="$expected_uri" -v suite="stable/$component" '
         {
             gsub(/^[ \t]+|[ \t]+$/, "", $2)
             if ($2 != candidate) next
-            if ($3 ~ /^[ \t]*https:\/\/packages\.microsoft\.com\/repos\/code\/?[ \t]+stable\/main[ \t]+[^ \t]+[ \t]+Packages[ \t]*$/)
+            gsub(/^[ \t]+|[ \t]+$/, "", $3)
+            split($3, source, /[ \t]+/)
+            sub(/\/$/, "", source[1])
+            if (source[1] == uri && source[2] == suite && source[4] == "Packages")
                 official = 1
             else
                 other = 1
         }
         END { exit !(official && !other) }
     ' <<< "$sources"
+}
+
+poedeploy_apt_vendor_spec() {
+    local arch
+    case "$1" in code|spotify-client|proton-vpn-gtk-app) ;; *) return 1 ;; esac
+    arch=$(dpkg --print-architecture) || return 1
+    case "$1:$arch" in
+        code:amd64|code:arm64|code:armhf)
+            printf '%s\n' 'https://packages.microsoft.com/repos/code main https://packages.microsoft.com/keys/microsoft.asc BC528686B50D79E339D3721CEB3E94ADBE1229CF' ;;
+        spotify-client:amd64)
+            printf '%s\n' 'https://repository.spotify.com non-free https://download.spotify.com/debian/pubkey_5384CE82BA52C83A.asc E1096BCBFF6D418796DE78515384CE82BA52C83A' ;;
+        proton-vpn-gtk-app:amd64|proton-vpn-gtk-app:arm64)
+            printf '%s\n' 'https://repo.protonvpn.com/debian main https://repo.protonvpn.com/debian/public_key.asc 84B0D3492C76C9C6F5873C18EDA3E22630349F1C' ;;
+        *) return 1 ;;
+    esac
+}
+
+poedeploy_apt_install_vendor_app() (
+    local package="$1" answer arch spec uri component key_url fingerprint actual existing workspace
+    local apt_root="${2:-/etc/apt}"
+    local source keyring added_source=false added_key=false keep=false
+    local -a packages
+    spec=$(poedeploy_apt_vendor_spec "$package") || return 1
+    read -r uri component key_url fingerprint <<< "$spec"
+    arch=$(dpkg --print-architecture) || return 1
+    ui_prompt answer "Enable $uri to install $package? [y/N]: " || return 1
+    [[ "$answer" =~ ^([Yy]|[Yy][Ee][Ss])$ ]] || return 10
+    existing=$(LC_ALL=C apt-get --print-uris update) || return 1
+    if grep -Fq "${uri#https://}/dists/" <<< "$existing"; then
+        poedeploy_repo_error "The $uri repository is already configured. Review its package availability before retrying."
+        return 1
+    fi
+    source="$apt_root/sources.list.d/poedeploy-$package.list"
+    keyring="$apt_root/keyrings/poedeploy-$package.gpg"
+    if [[ -e "$source" || -L "$source" || -e "$keyring" || -L "$keyring" ]]; then
+        poedeploy_repo_error "Review existing PoeDeploy repository files for $package before retrying."
+        return 1
+    fi
+    poedeploy_package_install curl ca-certificates gpg || return 1
+    workspace=$(mktemp -d -t poedeploy-app-repository-XXXXXXXX) || return 1
+    trap '
+        if [[ "$keep" == false ]]; then
+            if [[ "$added_source" == true ]]; then sudo rm -f -- "$source"; fi
+            if [[ "$added_key" == true ]]; then sudo rm -f -- "$keyring"; fi
+        fi
+        rm -rf -- "$workspace"
+    ' EXIT
+    curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+        --connect-timeout 10 --max-time 30 -o "$workspace/key.asc" "$key_url" || return 1
+    actual=$(gpg --homedir "$workspace" --batch --show-keys --with-colons "$workspace/key.asc" |
+        awk -F: '$1 == "pub" { primary=1 } $1 == "fpr" && primary { print $10; primary=0 }') || return 1
+    if [[ "$actual" != "$fingerprint" ]]; then
+        poedeploy_repo_error "The repository key fingerprint for $package did not match."
+        return 1
+    fi
+    gpg --homedir "$workspace" --batch --dearmor -o "$workspace/key.gpg" "$workspace/key.asc" || return 1
+    sudo mkdir -p "$apt_root/keyrings" || return 1
+    sudo sh -c 'set -C; umask 022; cat > "$1"' sh "$keyring" < "$workspace/key.gpg" || return 1
+    added_key=true
+    printf 'deb [arch=%s signed-by=%s] %s stable %s\n' "$arch" "$keyring" "$uri" "$component" |
+        sudo sh -c 'set -C; umask 022; cat > "$1"' sh "$source" || return 1
+    added_source=true
+    poedeploy_apt_refresh_indexes || return 1
+    poedeploy_apt_candidate_from "$package" "$uri" "$component" ||
+        { poedeploy_repo_error "The verified repository did not provide the selected candidate for $package."; return 1; }
+    mapfile -t packages < <(poedeploy_apt_app_packages "$package")
+    keep=true
+    poedeploy_package_install "${packages[@]}"
+)
+
+poedeploy_apt_enable_localsend_flathub() {
+    local answer
+    ui_prompt answer 'Enable user-level Flathub and install LocalSend? [y/N]: ' || return 1
+    [[ "$answer" =~ ^([Yy]|[Yy][Ee][Ss])$ ]] || return 10
+    poedeploy_package_install flatpak || return 1
+    flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo ||
+        return 1
+    poedeploy_flatpak_available com.localsend.localsend_app ||
+        { poedeploy_repo_error 'The user-level Flathub remote could not resolve LocalSend.'; return 1; }
+    flatpak install --user --noninteractive flathub com.localsend.localsend_app//stable
 }
 
 poedeploy_apt_poedash_flags() {
@@ -543,6 +636,11 @@ poedeploy_apt_prepare_selection() {
             elif [[ "$package" == snap:* ]]; then
                 poedeploy_app_snap_available "${package#snap:}" ||
                     { poedeploy_repo_error "The verified ${package#snap:} snap is unavailable."; return 1; }
+            elif [[ "$package" == vendor:* ]]; then
+                poedeploy_apt_vendor_spec "${package#vendor:}" >/dev/null || return 1
+                packages+=(curl ca-certificates gpg)
+            elif [[ "$package" == enable-flathub:com.localsend.localsend_app ]]; then
+                packages+=(flatpak)
             else
                 poedeploy_apt_app_source_allowed "$package" ||
                     { poedeploy_repo_error 'The VS Code candidate no longer comes solely from Microsoft’s APT repository.'; return 1; }
@@ -563,7 +661,7 @@ poedeploy_apt_prepare_selection() {
 }
 
 poedeploy_apt_stage() {
-    local module="$1" package
+    local module="$1" package status
     local -a packages
     case "$module" in
         applications)
@@ -585,6 +683,20 @@ poedeploy_apt_stage() {
                     if [[ "$snap_name" == code ]]; then snap_options+=(--classic); fi
                     sudo snap install "${snap_options[@]}" "$snap_name" || return 1
                     INSTALLED_PACKAGES+=("$snap_name")
+                elif [[ "$package" == vendor:* ]]; then
+                    if poedeploy_apt_install_vendor_app "${package#vendor:}"; then
+                        INSTALLED_PACKAGES+=("${package#vendor:}")
+                    else
+                        status=$?
+                        [[ "$status" == 10 ]] || return "$status"
+                    fi
+                elif [[ "$package" == enable-flathub:com.localsend.localsend_app ]]; then
+                    if poedeploy_apt_enable_localsend_flathub; then
+                        INSTALLED_PACKAGES+=(com.localsend.localsend_app)
+                    else
+                        status=$?
+                        [[ "$status" == 10 ]] || return "$status"
+                    fi
                 else
                     poedeploy_apt_app_source_allowed "$package" ||
                         { poedeploy_repo_error 'The VS Code candidate no longer comes solely from Microsoft’s APT repository.'; return 1; }

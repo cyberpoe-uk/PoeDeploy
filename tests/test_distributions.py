@@ -317,6 +317,71 @@ poedeploy_apt_stage applications
 [[ "${INSTALLED_PACKAGES[*]}" == 'proton-vpn-gtk-app code' ]]
 ''')
 
+    def test_optional_apps_offer_source_setup_only_when_configured_providers_are_missing(self):
+        self.shell(r'''
+POE_BACKEND=apt
+dpkg() { [[ "$*" == --print-architecture ]] && echo amd64; }
+poedeploy_package_installed() { return 1; }
+poedeploy_apt_packages_available() {
+    case "$1" in code|spotify-client|proton-vpn-gtk-app|localsend) return 1 ;; esac
+}
+poedeploy_flatpak_available() { return 1; }
+poedeploy_app_snap_available() { return 1; }
+poedeploy_apt_profile
+[[ "${APPLICATIONS[Spotify\ (enable\ vendor\ APT\ repository)]}" == vendor:spotify-client ]]
+[[ "${APPLICATIONS[Visual\ Studio\ Code\ (enable\ vendor\ APT\ repository)]}" == vendor:code ]]
+[[ "${APPLICATIONS[Proton\ VPN\ (enable\ vendor\ APT\ repository)]}" == vendor:proton-vpn-gtk-app ]]
+[[ "${APPLICATIONS[LocalSend\ (enable\ Flathub)]}" == enable-flathub:com.localsend.localsend_app ]]
+SELECTED_SETUP_MODULES=([applications]=true)
+SELECTED_PACKAGES=(vendor:code enable-flathub:com.localsend.localsend_app)
+poedeploy_apt_validate_transaction() { [[ "$*" == 'curl ca-certificates gpg flatpak' ]]; }
+poedeploy_apt_prepare_selection
+ui_prompt() { printf -v "$1" n; }
+sudo() { exit 99; }
+poedeploy_package_install() { exit 99; }
+poedeploy_apt_stage applications
+[[ "${#INSTALLED_PACKAGES[@]}" == 0 ]]
+''')
+
+    def test_optional_vendor_repo_is_scoped_and_removed_on_failed_refresh(self):
+        with tempfile.TemporaryDirectory() as directory:
+            self.shell(r'''
+mkdir "$FIXTURE/sources.list.d"
+source_path="$FIXTURE/sources.list.d/poedeploy-code.list"
+key_path="$FIXTURE/keyrings/poedeploy-code.gpg"
+ui_prompt() { printf -v "$1" y; }
+dpkg() { [[ "$*" == --print-architecture ]] && echo amd64; }
+sudo() { "$@"; }
+apt-get() { [[ "$*" == '--print-uris update' ]]; }
+curl() {
+    while [[ "$1" != -o ]]; do shift; done
+    printf 'fake key' > "$2"
+}
+gpg() {
+    case " $* " in
+        *' --show-keys '*) printf 'pub:\nfpr:::::::::%s:\n' "$test_fingerprint" ;;
+        *' --dearmor '*) printf 'fake keyring' > "$2/key.gpg" ;;
+        *) return 99 ;;
+    esac
+}
+poedeploy_package_install() { [[ "$*" == 'curl ca-certificates gpg' || "$*" == code ]]; }
+poedeploy_apt_candidate_from() { [[ "$*" == 'code https://packages.microsoft.com/repos/code main' ]]; }
+poedeploy_apt_refresh_indexes() {
+    grep -F "signed-by=$key_path" "$source_path" >/dev/null &&
+        [[ "$(< "$key_path")" == 'fake keyring' && "$refresh" == yes ]]
+}
+test_fingerprint=wrong
+refresh=no
+if poedeploy_apt_install_vendor_app code "$FIXTURE"; then exit 99; fi
+[[ ! -e "$source_path" && ! -e "$key_path" ]]
+test_fingerprint=BC528686B50D79E339D3721CEB3E94ADBE1229CF
+if poedeploy_apt_install_vendor_app code "$FIXTURE"; then exit 99; fi
+[[ ! -e "$source_path" && ! -e "$key_path" ]]
+refresh=yes
+poedeploy_apt_install_vendor_app code "$FIXTURE"
+[[ -f "$source_path" && -f "$key_path" ]]
+''', FIXTURE=directory)
+
     def test_apt_vscode_requires_an_unambiguous_microsoft_candidate(self):
         self.shell(r'''
 apt-cache() {
