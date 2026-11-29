@@ -1,4 +1,4 @@
-# PoeDash package search
+# PoeDeck package search
 
 Click **Packages** beside the Compact/Comfortable button and start typing.
 The first popup searches all configured repositories and the AUR. There is no
@@ -9,7 +9,7 @@ searching.
 
 The popup uses Rofi's current `config.rasi`, including its size, font, colors,
 wallpaper, border and icon theme. It does not modify the launcher configuration.
-On systems using a different launcher, this feature still uses PoeDash's Rofi
+On systems using a different launcher, this feature still uses PoeDeck's Rofi
 dependency and the installed Rofi theme.
 
 ## Results and updates
@@ -104,10 +104,10 @@ The transaction uses the package manager's normal lock and progress output.
 ## Diagnostics
 
 ```bash
-~/.config/poedash/scripts/packages.py open
+~/.config/poedeck/scripts/packages.py open
 ```
 
-Catalog and update caches are under `~/.cache/poedash/packages`, or the matching
+Catalog and update caches are under `~/.cache/poedeck/packages`, or the matching
 `XDG_CACHE_HOME` directory. Catalogs refresh every time the browser opens. These caches can be removed
 if needed to discard offline data. This does not remove any installed package.
 

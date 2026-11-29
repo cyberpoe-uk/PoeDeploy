@@ -46,7 +46,7 @@ bash <(curl -fsSL https://cyberpoe.uk/poedeploy-latest)
 
 The launcher selects the highest stable version tag (`vMAJOR.MINOR.PATCH`) and
 displays its version. The latest stable tag checked for this README is
-[`v1.6.2`](https://github.com/cyberpoe-uk/PoeDeploy/tree/v1.6.2).
+[`v1.7.3`](https://github.com/cyberpoe-uk/PoeDeploy/tree/v1.7.3).
 If Git is missing, it asks before installing it. A checkout of `main` can contain
 changes beyond the stable tag:
 
@@ -158,7 +158,7 @@ backups where the installer manages files.
 
 ### Optional applications
 
-Choose the applications you want. PoeDash, VPN clients and security tools are
+Choose the applications you want. PoeDeck, VPN clients and security tools are
 independent choices. See the [application list](#optional-applications).
 
 ### Default browser

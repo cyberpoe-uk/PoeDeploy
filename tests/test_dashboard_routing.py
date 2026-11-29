@@ -22,7 +22,7 @@ printf 'pendash\n' > "$config_root/poedeploy/dashboard"
 validate_dashboard_update_target poedash
 ''')
         self.assertEqual(result.returncode,0,result.stdout+result.stderr)
-        self.assertIn('Migrating',result.stdout)
+        self.assertIn('manual migration',result.stdout)
 
     def test_refresh_dispatch_disables_package_setup_for_dashboard(self):
         result = run_bash(r'''

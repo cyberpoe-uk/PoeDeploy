@@ -189,7 +189,7 @@ poedeploy_deploy_ml4w_apt() (
     if [[ -f "$dashboard_root/scripts/dashboard-control.py" && -f "$dashboard_root/scripts/start.sh" ]]; then
         /usr/bin/python3 "$dashboard_root/scripts/dashboard-control.py" \
             --root "$dashboard_root" quickshell ||
-            warning 'Could not restore the PoeDash control in the ML4W QuickShell bar.'
+            warning 'Could not restore the PoeDeck control in the ML4W QuickShell bar.'
     fi
     printf '%s\n' 'ML4W configuration installed. Select Hyprland at your next login.'
 )

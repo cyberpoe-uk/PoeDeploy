@@ -58,7 +58,7 @@ validate_dashboard_update_target() {
         poedash|poedeck) ;;
         pendash)
             if [[ "$requested" == poedash ]]; then
-                info "Migrating the retired dashboard to PoeDash."
+                info "PoeDeck requires manual migration from the retired dashboard."
                 return 0
             fi
             ;;
