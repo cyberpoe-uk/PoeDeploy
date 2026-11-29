@@ -177,8 +177,8 @@ poedeploy_apt_profile() {
     [[ "$manager" == none ]] || SETUP_MODULE_LABELS[sddm]="Switch login screen from $manager to SDDM"
     SETUP_MODULE_LABELS[sddm_theme]='ML4W SDDM login theme'
     APT_STAGE_PACKAGES[sddm_theme]=$APT_ML4W_SDDM_PACKAGES
-    SETUP_MODULE_LABELS[poedash]='PoeDash desktop dashboard'
-    SETUP_MODULE_LABELS[poedash_power]='PoeDash automatic battery power profiles'
+    SETUP_MODULE_LABELS[poedash]='PoeDeck desktop dashboard'
+    SETUP_MODULE_LABELS[poedash_power]='PoeDeck automatic battery power profiles'
     APT_STAGE_PACKAGES[poedash]=$(paste -sd ' ' "$SCRIPT_DIR/apps/poedash/apt-packages.txt")
     APT_STAGE_PACKAGES[poedash_power]=''
     if APT_STAGE_PACKAGES[ml4w]=$(poedeploy_ml4w_apt_packages) &&
@@ -527,25 +527,25 @@ poedeploy_apt_install_poedash() {
     poedeploy_package_install "${packages[@]}" || return 1
     poedeploy_apt_poedash_flags
     [[ "$POEDASH_NAME" == PoeDash ]] || name_flags=(--name "$POEDASH_NAME")
-    install_bundled_dashboard_application PoeDash poedash --skip-deps --non-interactive \
+    install_bundled_dashboard_application PoeDeck poedash --skip-deps --non-interactive \
         "${name_flags[@]}" "${APT_POEDASH_FLAGS[@]}"
     [[ "${FAILED_PACKAGES[*]}" != *PoeDash* ]] || return 1
     if [[ " ${APT_POEDASH_FLAGS[*]} " == *' --no-integrate '* ]]; then
         info 'Automatic startup requires Hyprland 0.55+ and a user-owned Lua configuration.'
-        info 'Start PoeDash from a Wayland session with ~/.local/bin/poedash start.'
+        info 'Start PoeDeck from a Wayland session with ~/.local/bin/poedeck start.'
     else
         info 'PoeDash is configured to start at the next Hyprland login.'
     fi
 }
 
 poedeploy_apt_enable_poedash_power() {
-    local answer script="${XDG_CONFIG_HOME:-$HOME/.config}/poedash/scripts/power-control.py"
+    local answer script="${XDG_CONFIG_HOME:-$HOME/.config}/poedeck/scripts/power-control.py"
     if [[ ! -r "$script" ]]; then
-        warning 'Select the PoeDash desktop dashboard section before enabling battery profiles.'
+        warning 'Select the PoeDeck desktop dashboard section before enabling battery profiles.'
         return 1
     fi
     poedeploy_apt_battery_present && poedeploy_apt_power_backend || return 1
-    ui_prompt answer 'Enable PoeDash automatic battery power profiles? [y/N]: ' || return 1
+    ui_prompt answer 'Enable PoeDeck automatic battery power profiles? [y/N]: ' || return 1
     [[ "$answer" =~ ^([Yy]|[Yy][Ee][Ss])$ ]] || return 0
     if [[ -n "${APT_STAGE_PACKAGES[poedash_power]}" ]]; then
         poedeploy_package_install power-profiles-daemon || return 1
@@ -653,8 +653,8 @@ poedeploy_apt_prepare_selection() {
     local -A seen=()
     if [[ "${SELECTED_SETUP_MODULES[poedash_power]:-false}" == true &&
           "${SELECTED_SETUP_MODULES[poedash]:-false}" != true &&
-          ! -r "${XDG_CONFIG_HOME:-$HOME/.config}/poedash/scripts/power-control.py" ]]; then
-        poedeploy_repo_error 'Select the PoeDash desktop dashboard together with automatic battery profiles.'
+          ! -r "${XDG_CONFIG_HOME:-$HOME/.config}/poedeck/scripts/power-control.py" ]]; then
+        poedeploy_repo_error 'Select the PoeDeck desktop dashboard together with automatic battery profiles.'
         return 1
     fi
     for module in "${SETUP_MODULE_IDS[@]}"; do

@@ -3218,7 +3218,7 @@ declare -A APPLICATIONS=(
 
     ["Burp Suite (official PortSwigger installer)"]="@burp"
 
-    ["PoeDash (dashboard)"]="@poedash"
+    ["PoeDeck (dashboard)"]="@poedash"
 
     ["Proton VPN"]="proton-vpn-gtk-app"
 
@@ -3417,7 +3417,7 @@ install_selected_applications() {
     for package in "${SELECTED_PACKAGES[@]}"; do
         case "$package" in
             @poedash)
-                install_bundled_dashboard_application PoeDash poedash \
+                install_bundled_dashboard_application PoeDeck poedash \
                     --skip-deps --non-interactive --name "$POEDASH_NAME"
                 continue
                 ;;
@@ -4641,21 +4641,23 @@ poedeploy_prepare_arch_repositories() {
 
 main() {
     if [[ "${1:-}" == --install-dashboard ]]; then
-        [[ -n "${2:-}" ]] || die "--install-dashboard requires poedash."
+        [[ -n "${2:-}" ]] || die "--install-dashboard requires poedeck."
         load_version
         check_not_root
         [[ "${POE_BACKEND:-pacman}" != pacman ]] || check_arch
-        validate_dashboard_update_target "$2" || return $?
+        local dashboard_target="$2"
+        [[ "$dashboard_target" != poedeck ]] || dashboard_target=poedash
+        validate_dashboard_update_target "$dashboard_target" || return $?
         pd_logger_init
         local dashboard_failures=${#FAILED_PACKAGES[@]}
-        case "$2" in
+        case "$dashboard_target" in
             poedash)
                 local -a flags=(--skip-deps --non-interactive)
                 if [[ "${POE_BACKEND:-pacman}" == apt ]]; then
                     poedeploy_apt_poedash_flags
                     flags+=("${APT_POEDASH_FLAGS[@]}")
                 fi
-                install_bundled_dashboard_application "PoeDash update" poedash "${flags[@]}"
+                install_bundled_dashboard_application "PoeDeck update" poedash "${flags[@]}"
                 ;;
             *) die "Unknown dashboard: $2" ;;
         esac
