@@ -365,6 +365,7 @@ if poedeploy_apt_prepare_selection; then exit 91; fi
     def test_apt_catalog_selects_proton_vpn_spotify_and_vscode_providers(self):
         self.shell(r'''
 POE_BACKEND=apt
+flatpak() { return 1; }
 poedeploy_package_installed() { return 1; }
 poedeploy_apt_packages_available() { [[ "$1" != spotify-client && "$1" != code ]]; }
 poedeploy_flatpak_available() { [[ "$1" == com.spotify.Client ]]; }
@@ -386,6 +387,7 @@ poedeploy_apt_stage applications
     def test_optional_apps_offer_source_setup_only_when_configured_providers_are_missing(self):
         self.shell(r'''
 POE_BACKEND=apt
+flatpak() { return 1; }
 dpkg() { [[ "$*" == --print-architecture ]] && echo amd64; }
 poedeploy_package_installed() { return 1; }
 poedeploy_apt_packages_available() {
