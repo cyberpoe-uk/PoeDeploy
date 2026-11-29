@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 
+source "$SCRIPT_DIR/installer/poedeck-latest.sh"
+
 install_poedeck_from_repository() {
-    bash "$SCRIPT_DIR/installer/poedeck-latest.sh" "$@"
+    poedeck_install_latest "$@"
 }
 
 install_bundled_dashboard_application() {

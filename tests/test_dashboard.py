@@ -513,30 +513,10 @@ rm -f -- "$POEDEPLOY_LOG"
         for relative in expected:
             self.assertTrue((root / relative).is_file(), relative)
 
-    def test_only_one_dashboard_source_is_shipped(self):
-        apps = Path(__file__).resolve().parents[1] / 'apps'
-        self.assertEqual({p.name for p in apps.iterdir() if p.is_dir()}, {'poedash', 'shared'})
-
-    def test_dashboard_installers_are_fully_bundled(self):
+    def test_dashboard_is_standalone(self):
         root = Path(__file__).resolve().parents[1]
-        expected = [
-            'apps/poedash/install.sh', 'apps/poedash/poedash.py',
-            'apps/poedash/migration.py',
-            'apps/poedash/assets/scripts/dashboard_native.py',
-            'apps/poedash/assets/scripts/DashboardModule.qml',
-            'apps/poedash/assets/scripts/dashboard-control.py',
-        ]
-        for relative in expected:
-            self.assertTrue((root / relative).is_file(), relative)
-        installer = (root / 'installer/applications.sh').read_text()
-        self.assertNotIn('cyberpoe.uk', installer)
-        self.assertNotIn('github.com', installer)
-        self.assertNotIn('curl ', installer)
-        poe_controls = (root / 'apps/poedash/assets/scripts/DashboardModule.qml').read_text()
-        for controls in (poe_controls,):
-            self.assertIn('id: monitorIcon', controls)
-            self.assertIn('visible: !dashboardControls.dashboardEnabled', controls)
-            self.assertIn('Quickshell.execDetached', controls)
+        self.assertFalse((root / 'apps/poedash').exists())
+        self.assertTrue((root / 'installer/poedeck-latest.sh').is_file())
 
     def test_live_log_switch_and_terminal_cleanup_in_a_real_pty(self):
         pid, fd = pty.fork()

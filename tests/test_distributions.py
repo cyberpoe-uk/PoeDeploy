@@ -522,12 +522,12 @@ POE_OS_ID=kali
 
     def test_apt_poedash_failure_is_logged_without_terminal_handoff(self):
         with tempfile.TemporaryDirectory() as tmp:
-            bundle = Path(tmp) / 'apps/poedash'
+            bundle = Path(tmp) / 'installer'
             bundle.mkdir(parents=True)
-            (bundle / 'install.sh').write_text('echo "PoeDash: fixture error" >&2\nexit 7\n')
+            (bundle / 'poedeck-latest.sh').write_text('echo "PoeDash: fixture error" >&2\nexit 7\n')
             self.shell(r'''
 POE_BACKEND=apt
-SCRIPT_DIR="$FIXTURE"
+install_poedeck_from_repository() { bash "$FIXTURE/installer/poedeck-latest.sh" "$@"; }
 POEDEPLOY_LOG="$FIXTURE/install.log"
 ui_run_interactive() { exit 99; }
 install_bundled_dashboard_application PoeDash poedash --skip-deps --non-interactive

@@ -206,8 +206,8 @@ interactive_plan() {
                 else status=$?; [[ "$status" != 130 ]] || return 130; [[ "$RUN_MODE" != full ]] && screen=sections || screen=welcome; fi
                 ;;
             subtitle)
-                if ui_nav_prompt name "Dashboard subtitle [${POEDASH_NAME:-PoeDash}]: "; then
-                    name=${name:-${POEDASH_NAME:-PoeDash}}
+                if ui_nav_prompt name "Dashboard subtitle [${POEDASH_NAME:-PoeDeck}]: "; then
+                    name=${name:-${POEDASH_NAME:-PoeDeck}}
                     (( ${#name} <= 32 )) || continue
                     POEDASH_NAME=$name; previous=subtitle; screen=review
                 else status=$?; [[ "$status" != 130 ]] || return 130; screen=applications; fi

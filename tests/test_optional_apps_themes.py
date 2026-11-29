@@ -45,7 +45,7 @@ install_bundled_dashboard_application() { printf 'DASHBOARD:%s:%s:%s\n' "$1" "$2
 SELECTED_PACKAGES=(@poedash)
 install_selected_applications
 ''')
-        self.assertIn('DASHBOARD:PoeDeck:poedash:--skip-deps', output)
+        self.assertIn('DASHBOARD:PoeDeck:poedash:--non-interactive', output)
 
     def test_single_dashboard_and_independent_security_choices(self):
         self.check(r'''
@@ -68,7 +68,7 @@ choose_checklist() { cat >/dev/null; echo 'PoeDeck (dashboard)'; }
 select_applications <<< 'Office Dashboard'
 [[ "$POEDASH_NAME" == 'Office Dashboard' ]]
 install_bundled_dashboard_application() {
-    [[ "$*" == 'PoeDeck poedash --skip-deps --non-interactive --name Office Dashboard' ]]
+    [[ "$*" == 'PoeDeck poedash --non-interactive --name Office Dashboard' ]]
 }
 install_selected_applications
 ''')
@@ -99,6 +99,7 @@ if main --install-dashboard poedash; then exit 91; fi
     def test_apt_poedeck_failure_is_reported(self):
         self.check(r'''
 source "$SCRIPT_DIR/installer/debian.sh"
+poedeck_prepare_release() { :; }
 poedeploy_poedash_apt_packages() { :; }
 poedeploy_package_install() { :; }
 poedeploy_apt_poedash_flags() { APT_POEDASH_FLAGS=(); }

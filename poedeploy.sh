@@ -74,7 +74,7 @@ SELECTED_PACKAGES=()
 
 SELECTED_APPS=()
 
-POEDASH_NAME="PoeDash"
+POEDASH_NAME="PoeDeck"
 
 ML4W_ENABLED=false
 
@@ -3311,13 +3311,13 @@ select_applications() {
 
     if [[ " ${SELECTED_PACKAGES[*]} " == *" @poedash "* ]]; then
         local requested_name
-        if ! ui_prompt requested_name "Dashboard subtitle [PoeDash]: "; then
+        if ! ui_prompt requested_name "Dashboard subtitle [PoeDeck]: "; then
             requested_name=""
         fi
-        requested_name=${requested_name:-PoeDash}
+        requested_name=${requested_name:-PoeDeck}
         if (( ${#requested_name} > 32 )) || [[ "$requested_name" == *$'\n'* || "$requested_name" == *$'\r'* ]]; then
-            warning "Dashboard subtitle must contain 1–32 printable characters. Using PoeDash."
-            requested_name="PoeDash"
+            warning "Dashboard subtitle must contain 1–32 printable characters. Using PoeDeck."
+            requested_name="PoeDeck"
         fi
         POEDASH_NAME="$requested_name"
     fi
@@ -3418,7 +3418,7 @@ install_selected_applications() {
         case "$package" in
             @poedash)
                 install_bundled_dashboard_application PoeDeck poedash \
-                    --skip-deps --non-interactive --name "$POEDASH_NAME"
+                    --non-interactive --name "$POEDASH_NAME"
                 continue
                 ;;
             @blackarch|@security-tools|@burp)

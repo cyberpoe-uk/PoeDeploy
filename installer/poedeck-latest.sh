@@ -1,40 +1,58 @@
 #!/usr/bin/env bash
-set -euo pipefail
-
-poedeck_install_latest() (
-    set -euo pipefail
-    local repository=https://github.com/cyberpoe-uk/PoeDeck.git
-    local checkout tags selected expected ref actual
-    local dry_run=false
-    if [[ "${1:-}" == --dry-run ]]; then
-        dry_run=true
-        shift
+# Select once per run so dependency manifests and installation share one release.
+poedeck_release_cleanup() {
+    if [[ -n "${POEDECK_RELEASE_DIR:-}" ]]; then
+        rm -rf -- "$POEDECK_RELEASE_DIR"
+        POEDECK_RELEASE_DIR=''
+    fi
+}
+poedeck_prepare_release() {
+    local repository=${POEDECK_REPOSITORY:-https://github.com/cyberpoe-uk/PoeDeck.git}
+    local tags selected ref actual
+    if [[ -n "${POEDECK_RELEASE_DIR:-}" ]]; then
+        [[ -d "$POEDECK_RELEASE_DIR/.git" ]] || return 1
+        [[ "$(git -C "$POEDECK_RELEASE_DIR" rev-parse HEAD)" == "$POEDECK_RELEASE_COMMIT" ]] || return 1
+        git -C "$POEDECK_RELEASE_DIR" diff --quiet HEAD -- || return 1
+        return 0
     fi
     command -v git >/dev/null || { echo 'Install Git before running PoeDeck.' >&2; return 1; }
     tags=$(git ls-remote --tags --refs "$repository") || return 1
     selected=$(awk '$2 ~ /^refs\/tags\/v[0-9]+\.[0-9]+\.[0-9]+$/ { print }' <<< "$tags" | LC_ALL=C sort -k2,2V | tail -n1)
     [[ -n "$selected" ]] || { echo 'No stable PoeDeck release tag was found.' >&2; return 1; }
-    read -r expected ref <<< "$selected"
-    checkout=$(mktemp -d) || return 1
-    trap 'rm -rf -- "$checkout"' EXIT
-    git -C "$checkout" init -q || return 1
-    git -C "$checkout" fetch -q --depth=1 "$repository" "$ref:$ref" || return 1
-    actual=$(git -C "$checkout" rev-parse "$ref") || return 1
-    [[ "$actual" == "$expected" ]] || { echo 'The selected tag changed during download.' >&2; return 1; }
-    git -C "$checkout" checkout --quiet --detach "$ref" || return 1
-    [[ -r "$checkout/install.sh" ]] || { echo 'The selected release has no install.sh.' >&2; return 1; }
-    bash -n "$checkout/install.sh" || return 1
+    read -r POEDECK_RELEASE_OBJECT ref <<< "$selected"
+    POEDECK_RELEASE_TAG=${ref#refs/tags/}
+    POEDECK_RELEASE_DIR=$(mktemp -d -t poedeck-release-XXXXXXXX) || return 1
+    if ! git -C "$POEDECK_RELEASE_DIR" init -q ||
+       ! git -C "$POEDECK_RELEASE_DIR" fetch -q --depth=1 "$repository" "$ref:$ref"; then
+        poedeck_release_cleanup; return 1
+    fi
+    actual=$(git -C "$POEDECK_RELEASE_DIR" rev-parse "$ref") || { poedeck_release_cleanup; return 1; }
+    [[ "$actual" == "$POEDECK_RELEASE_OBJECT" ]] || {
+        echo 'The selected tag changed during download.' >&2; poedeck_release_cleanup; return 1;
+    }
+    git -C "$POEDECK_RELEASE_DIR" checkout --quiet --detach "$ref" || { poedeck_release_cleanup; return 1; }
+    POEDECK_RELEASE_COMMIT=$(git -C "$POEDECK_RELEASE_DIR" rev-parse HEAD) || return 1
+    [[ -r "$POEDECK_RELEASE_DIR/install.sh" ]] || { echo 'The selected release has no install.sh.' >&2; poedeck_release_cleanup; return 1; }
+    bash -n "$POEDECK_RELEASE_DIR/install.sh" || { poedeck_release_cleanup; return 1; }
+}
+poedeck_install_latest() {
+    local dry_run=false
+    if [[ "${1:-}" == --dry-run ]]; then dry_run=true; shift; fi
+    poedeck_prepare_release || return 1
     if [[ "$dry_run" == true ]]; then
         printf 'Verified PoeDeck %s: tag %s, commit %s. Dry run; installer not executed.\n' \
-            "${ref#refs/tags/}" "$actual" "$(git -C "$checkout" rev-parse HEAD)"
+            "$POEDECK_RELEASE_TAG" "$POEDECK_RELEASE_OBJECT" "$POEDECK_RELEASE_COMMIT"
         return 0
     fi
-    printf 'Installing PoeDeck %s\n' "${ref#refs/tags/}"
+    printf 'Installing PoeDeck %s (%s)\n' "$POEDECK_RELEASE_TAG" "$POEDECK_RELEASE_COMMIT"
     if [[ ! -t 0 ]] && { true </dev/tty; } 2>/dev/null; then
-        bash "$checkout/install.sh" "$@" </dev/tty
+        bash "$POEDECK_RELEASE_DIR/install.sh" "$@" </dev/tty
     else
-        bash "$checkout/install.sh" "$@"
+        bash "$POEDECK_RELEASE_DIR/install.sh" "$@"
     fi
-)
-
-poedeck_install_latest "$@"
+}
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+    set -euo pipefail
+    trap poedeck_release_cleanup EXIT
+    poedeck_install_latest "$@"
+fi
