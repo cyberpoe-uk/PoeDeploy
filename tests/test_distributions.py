@@ -236,11 +236,21 @@ if poedeploy_apt_sddm_theme_assets "$FIXTURE"; then exit 92; fi
         output = self.shell(r'''
 POE_BACKEND=apt
 mock_manager=lightdm
+remove_qt=no
 choice=n
 poedeploy_apt_display_manager() { echo "$mock_manager"; }
 ui_prompt() { printf -v "$1" '%s' "$choice"; }
+poedeploy_package_installed() { return 1; }
+poedeploy_apt_sddm_install_plan() {
+    [[ "$remove_qt" != yes ]] || echo 'Remv example-qt-old [1]'
+}
 poedeploy_package_install() { echo "install $*"; }
 sudo() {
+    if [[ "$1" == apt-get ]]; then
+        [[ "$*" == 'apt-get -o APT::Get::Assume-Yes=false -o APT::Get::Trivial-Only=false --no-install-recommends install -- sddm' ]] || exit 91
+        echo 'interactive SDDM installation'
+        return 0
+    fi
     [[ "$*" == 'dpkg-reconfigure --frontend=dialog sddm' ]] || exit 90
     mock_manager=sddm
     echo selected
@@ -251,8 +261,13 @@ choice=y
 run_setup_module sddm
 [[ "$SDDM_ACTION" == 'SDDM selected as default' && "$mock_manager" == sddm ]]
 run_setup_module sddm
+mock_manager=lightdm
+remove_qt=yes
+run_setup_module sddm
+[[ "$SDDM_ACTION" == 'SDDM selected as default' && "$mock_manager" == sddm ]]
 ''')
         self.assertEqual(output.count("install sddm"), 1)
+        self.assertEqual(output.count("interactive SDDM installation"), 1)
         self.assertIn("selected", output)
 
     def test_selected_packages_combine_before_individual_stage_execution(self):
