@@ -232,7 +232,7 @@ printf 'QtVersion=5\nConfigFile=configs/ml4w.conf\n' >"$FIXTURE/metadata.desktop
 if poedeploy_apt_sddm_theme_assets "$FIXTURE"; then exit 92; fi
 ''', FIXTURE=tmp)
 
-    def test_sddm_switch_requires_consent_and_uses_native_selector(self):
+    def test_sddm_switch_requires_consent_and_sets_boot_default(self):
         output = self.shell(r'''
 POE_BACKEND=apt
 mock_manager=lightdm
@@ -251,9 +251,21 @@ sudo() {
         echo 'interactive SDDM installation'
         return 0
     fi
-    [[ "$*" == 'dpkg-reconfigure --frontend=dialog sddm' ]] || exit 90
-    mock_manager=sddm
-    echo selected
+    case "$*" in
+        'systemctl enable --force sddm.service')
+            mock_manager=sddm
+            echo selected
+            ;;
+        'tee /etc/X11/default-display-manager')
+            IFS= read -r setting
+            [[ "$setting" == /usr/bin/sddm ]] || exit 92
+            ;;
+        'debconf-set-selections')
+            IFS= read -r setting
+            [[ "$setting" == 'sddm shared/default-x-display-manager select sddm' ]] || exit 93
+            ;;
+        *) exit 90 ;;
+    esac
 }
 run_setup_module sddm
 [[ "$SDDM_ACTION" == skipped && "$mock_manager" == lightdm ]]
@@ -385,9 +397,9 @@ poedeploy_apt_profile
 [[ "${APPLICATIONS[Spotify\ (enable\ vendor\ APT\ repository)]}" == vendor:spotify-client ]]
 [[ "${APPLICATIONS[Visual\ Studio\ Code\ (enable\ vendor\ APT\ repository)]}" == vendor:code ]]
 [[ "${APPLICATIONS[Proton\ VPN\ (enable\ vendor\ APT\ repository)]}" == vendor:proton-vpn-gtk-app ]]
-[[ "${APPLICATIONS[LocalSend\ (enable\ Flathub)]}" == enable-flathub:com.localsend.localsend_app ]]
+[[ "${APPLICATIONS[LocalSend\ (enable\ Flathub)]}" == enable-flathub:org.localsend.localsend_app ]]
 SELECTED_SETUP_MODULES=([applications]=true)
-SELECTED_PACKAGES=(vendor:code enable-flathub:com.localsend.localsend_app)
+SELECTED_PACKAGES=(vendor:code enable-flathub:org.localsend.localsend_app)
 poedeploy_apt_plan_with_removals() { [[ "$*" == 'curl ca-certificates gpg flatpak' ]]; }
 poedeploy_apt_prepare_selection
 ui_prompt() { printf -v "$1" n; }

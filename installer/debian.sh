@@ -303,7 +303,7 @@ poedeploy_apt_profile() {
                 APPLICATIONS["$app (enable vendor APT repository)"]="vendor:$package"
             elif [[ "$package" == localsend ]] &&
                  poedeploy_apt_missing_packages flatpak >/dev/null 2>&1; then
-                APPLICATIONS['LocalSend (enable Flathub)']='enable-flathub:com.localsend.localsend_app'
+                APPLICATIONS['LocalSend (enable Flathub)']='enable-flathub:org.localsend.localsend_app'
             elif [[ "$package" == code ]]; then
                 APT_UNAVAILABLE+=('Visual Studio Code requires the official Microsoft APT repository or a working Snap service. Setup: https://code.visualstudio.com/docs/setup/linux')
             elif [[ "$package" == spotify-client ]]; then
@@ -458,9 +458,9 @@ poedeploy_apt_enable_localsend_flathub() {
     poedeploy_package_install flatpak || return 1
     flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo ||
         return 1
-    poedeploy_flatpak_available com.localsend.localsend_app ||
+    poedeploy_flatpak_available org.localsend.localsend_app ||
         { poedeploy_repo_error 'The user-level Flathub remote could not resolve LocalSend.'; return 1; }
-    flatpak install --user --noninteractive flathub com.localsend.localsend_app//stable
+    flatpak install --user --noninteractive flathub org.localsend.localsend_app//stable
 }
 
 poedeploy_apt_poedash_flags() {
@@ -617,7 +617,13 @@ poedeploy_apt_setup_sddm() {
             poedeploy_package_install sddm || return 1
         fi
     fi
-    if [[ "$(poedeploy_apt_display_manager)" != sddm ]]; then
+    if [[ "$(poedeploy_apt_display_manager)" == lightdm ]]; then
+        info 'Setting SDDM as the default login screen for the next boot.'
+        sudo systemctl enable --force sddm.service || return 1
+        printf '%s\n' /usr/bin/sddm | sudo tee /etc/X11/default-display-manager >/dev/null || return 1
+        printf '%s\n' 'sddm shared/default-x-display-manager select sddm' |
+            sudo debconf-set-selections || return 1
+    elif [[ "$(poedeploy_apt_display_manager)" != sddm ]]; then
         info 'Select sddm in the distribution dialog.'
         sudo dpkg-reconfigure --frontend=dialog sddm || return 1
     fi
@@ -674,7 +680,7 @@ poedeploy_apt_prepare_selection() {
             elif [[ "$package" == vendor:* ]]; then
                 poedeploy_apt_vendor_spec "${package#vendor:}" >/dev/null || return 1
                 packages+=(curl ca-certificates gpg)
-            elif [[ "$package" == enable-flathub:com.localsend.localsend_app ]]; then
+            elif [[ "$package" == enable-flathub:org.localsend.localsend_app ]]; then
                 packages+=(flatpak)
             else
                 poedeploy_apt_app_source_allowed "$package" ||
@@ -780,9 +786,9 @@ poedeploy_apt_stage() {
                         status=$?
                         [[ "$status" == 10 ]] || return "$status"
                     fi
-                elif [[ "$package" == enable-flathub:com.localsend.localsend_app ]]; then
+                elif [[ "$package" == enable-flathub:org.localsend.localsend_app ]]; then
                     if poedeploy_apt_enable_localsend_flathub; then
-                        INSTALLED_PACKAGES+=(com.localsend.localsend_app)
+                        INSTALLED_PACKAGES+=(org.localsend.localsend_app)
                     else
                         status=$?
                         [[ "$status" == 10 ]] || return "$status"
