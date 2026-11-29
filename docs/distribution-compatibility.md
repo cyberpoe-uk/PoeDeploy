@@ -38,7 +38,12 @@ signed index refresh. A failed refresh removes the added file.
 The menu skips already-installed package-only sections and apps it can
 identify. Optional app labels show the source selected during planning.
 PoeDeploy prefers native APT packages and can use an existing user-level
-Flathub remote or an existing Snap service for the verified Firefox snap.
+Flathub remote or an existing Snap service. The optional catalog includes
+Spotify, Visual Studio Code and Proton VPN. Spotify can use Flathub when APT
+has no candidate. PoeDeploy verifies Snap Store IDs for Firefox, Spotify,
+Visual Studio Code and Proton VPN. The VS Code APT candidate must come from
+Microsoft's repository. The official VS Code snap uses classic confinement.
+The native Proton VPN option also checks NetworkManager and GNOME Keyring.
 Flathub and Snap must already be configured.
 
 Pacman preflight uses a temporary sync database to check mirror access,

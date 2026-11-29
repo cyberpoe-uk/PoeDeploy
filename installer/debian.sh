@@ -17,6 +17,7 @@ declare -A APT_APPLICATIONS=(
     [KeePassXC]=keepassxc [Thunderbird]=thunderbird [Krita]=krita
     [Firefox]=firefox-esr [OBS\ Studio]=obs-studio
     [7-Zip]=7zip [PowerTOP]=powertop [LocalSend]=localsend [Discord]=discord [Spotify]=spotify-client
+    [Visual\ Studio\ Code]=code [Proton\ VPN]=proton-vpn-gtk-app
 )
 declare -A APT_FLATPAK_APPS=(
     [VLC]=org.videolan.VLC [GIMP]=org.gimp.GIMP [Audacity]=org.audacityteam.Audacity
@@ -24,6 +25,13 @@ declare -A APT_FLATPAK_APPS=(
     [Thunderbird]=org.mozilla.Thunderbird [Krita]=org.kde.krita
     [Firefox]=org.mozilla.firefox [OBS\ Studio]=com.obsproject.Studio
     [LocalSend]=org.localsend.localsend_app [Discord]=com.discordapp.Discord [Spotify]=com.spotify.Client
+)
+declare -A APT_APP_SNAPS=(
+    [Firefox]=firefox [Spotify]=spotify [Visual\ Studio\ Code]=code [Proton\ VPN]=proton-vpn
+)
+declare -A APT_APP_SNAP_IDS=(
+    [firefox]=3wdHCAVyZEmYsCMFDE9qt92UV8rC8Wdk [spotify]=pOBIoZ2LrCB3rDohMxoYGnbN14EHOgD7
+    [code]=Ht0aUHi7ofh9Fbwh6m7jUN2pAy6kzBiu [proton-vpn]=NoX8G8xrkzhLxmilafpVl3RCJNsqOQiM
 )
 APT_UNAVAILABLE=()
 APT_NVIDIA_DKMS_PACKAGES=(nvidia-driver nvidia-kernel-dkms nvidia-smi libnvidia-egl-wayland1 libnvidia-egl-gbm1)
@@ -268,24 +276,30 @@ poedeploy_apt_profile() {
         if [[ "$package" == @poedash ]]; then
             mapfile -t packages < <(poedeploy_poedash_apt_packages)
         else
-            local app_id="${APT_FLATPAK_APPS[$app]:-}" label
+            local app_id="${APT_FLATPAK_APPS[$app]:-}" snap_name="${APT_APP_SNAPS[$app]:-}" label
             poedeploy_package_installed "$package" && continue
             if [[ -n "$app_id" ]] && command -v flatpak >/dev/null &&
                flatpak info "$app_id" >/dev/null 2>&1; then
                 continue
             fi
-            if [[ "$app" == Firefox ]] && command -v snap >/dev/null &&
-               timeout 10 snap list firefox >/dev/null 2>&1; then
+            if [[ -n "$snap_name" ]] && command -v snap >/dev/null &&
+               timeout 10 snap list "$snap_name" >/dev/null 2>&1; then
                 continue
             fi
-            if poedeploy_apt_packages_available "$package" >/dev/null 2>&1; then
+            mapfile -t packages < <(poedeploy_apt_app_packages "$package")
+            if poedeploy_apt_app_source_allowed "$package" &&
+               poedeploy_apt_missing_packages "${packages[@]}" >/dev/null 2>&1; then
                 label="$app (APT)"
                 APPLICATIONS[$label]=$package
             elif [[ -n "$app_id" ]] && poedeploy_flatpak_available "$app_id"; then
                 label="$app (Flathub)"
                 APPLICATIONS[$label]="flatpak:$app_id"
-            elif [[ "$app" == Firefox ]] && poedeploy_firefox_snap_available; then
-                APPLICATIONS['Firefox (Snap)']='snap:firefox'
+            elif [[ -n "$snap_name" ]] && poedeploy_app_snap_available "$snap_name"; then
+                label="$app (Snap)"
+                if [[ "$snap_name" == code ]]; then label="$app (Snap, classic)"; fi
+                APPLICATIONS[$label]="snap:$snap_name"
+            elif [[ "$package" == code ]]; then
+                APT_UNAVAILABLE+=('Visual Studio Code requires an available Microsoft APT package or the verified Microsoft Snap.')
             else
                 APT_UNAVAILABLE+=("$app has no available package from its supported sources.")
             fi
@@ -315,15 +329,43 @@ poedeploy_flatpak_available() {
     timeout 15 flatpak remote-info --user flathub "$app_id//stable" >/dev/null 2>&1
 }
 
-poedeploy_firefox_snap_available() {
-    local metadata
+poedeploy_app_snap_available() {
+    local name="$1" metadata id="${APT_APP_SNAP_IDS[$1]:-}"
+    [[ -n "$id" ]] || return 1
     command -v snap >/dev/null && [[ -S /run/snapd.socket ]] || return 1
-    metadata=$(LC_ALL=C timeout 15 snap info firefox) || return 1
-    awk '
-        $1 == "snap-id:" && $2 == "3wdHCAVyZEmYsCMFDE9qt92UV8rC8Wdk" { trusted=1 }
-        $1 == "latest/stable:" && NF >= 3 { stable=1 }
+    metadata=$(LC_ALL=C timeout 15 snap info "$name") || return 1
+    awk -v id="$id" -v name="$name" '
+        $1 == "snap-id:" && $2 == id { trusted=1 }
+        $1 == "latest/stable:" && NF >= 3 && $2 != "–" && $2 != "-" && $2 != "↑" &&
+            (name != "code" || $NF == "classic") { stable=1 }
         END { exit !(trusted && stable) }
     ' <<< "$metadata"
+}
+
+poedeploy_apt_app_packages() {
+    printf '%s\n' "$1"
+    if [[ "$1" == proton-vpn-gtk-app ]]; then
+        printf '%s\n' network-manager gnome-keyring
+    fi
+}
+
+poedeploy_apt_app_source_allowed() {
+    [[ "$1" == code ]] || return 0
+    local candidate sources
+    candidate=$(LC_ALL=C apt-cache policy code | awk '$1 == "Candidate:" { print $2; exit }') || return 1
+    [[ -n "$candidate" && "$candidate" != '(none)' ]] || return 1
+    sources=$(LC_ALL=C apt-cache madison code) || return 1
+    awk -F '|' -v candidate="$candidate" '
+        {
+            gsub(/^[ \t]+|[ \t]+$/, "", $2)
+            if ($2 != candidate) next
+            if ($3 ~ /^[ \t]*https:\/\/packages\.microsoft\.com\/repos\/code\/?[ \t]+stable\/main[ \t]+[^ \t]+[ \t]+Packages[ \t]*$/)
+                official = 1
+            else
+                other = 1
+        }
+        END { exit !(official && !other) }
+    ' <<< "$sources"
 }
 
 poedeploy_apt_poedash_flags() {
@@ -496,11 +538,14 @@ poedeploy_apt_prepare_selection() {
             elif [[ "$package" == flatpak:* ]]; then
                 poedeploy_flatpak_available "${package#flatpak:}" ||
                     { poedeploy_repo_error "Flathub cannot resolve ${package#flatpak:}."; return 1; }
-            elif [[ "$package" == snap:firefox ]]; then
-                poedeploy_firefox_snap_available ||
-                    { poedeploy_repo_error 'The verified Firefox snap is unavailable.'; return 1; }
+            elif [[ "$package" == snap:* ]]; then
+                poedeploy_app_snap_available "${package#snap:}" ||
+                    { poedeploy_repo_error "The verified ${package#snap:} snap is unavailable."; return 1; }
             else
-                packages+=("$package")
+                poedeploy_apt_app_source_allowed "$package" ||
+                    { poedeploy_repo_error 'The VS Code candidate no longer comes solely from Microsoft’s APT repository.'; return 1; }
+                mapfile -t stage_packages < <(poedeploy_apt_app_packages "$package")
+                packages+=("${stage_packages[@]}")
             fi
         done
     fi
@@ -531,12 +576,18 @@ poedeploy_apt_stage() {
                     poedeploy_flatpak_available "${package#flatpak:}" || return 1
                     flatpak install --user --noninteractive flathub "${package#flatpak:}//stable" || return 1
                     INSTALLED_PACKAGES+=("${package#flatpak:}")
-                elif [[ "$package" == snap:firefox ]]; then
-                    poedeploy_firefox_snap_available || return 1
-                    sudo snap install --channel=latest/stable firefox || return 1
-                    INSTALLED_PACKAGES+=(firefox)
+                elif [[ "$package" == snap:* ]]; then
+                    local snap_name="${package#snap:}"
+                    local -a snap_options=(--channel=latest/stable)
+                    poedeploy_app_snap_available "$snap_name" || return 1
+                    if [[ "$snap_name" == code ]]; then snap_options+=(--classic); fi
+                    sudo snap install "${snap_options[@]}" "$snap_name" || return 1
+                    INSTALLED_PACKAGES+=("$snap_name")
                 else
-                    poedeploy_package_install "$package" || return 1
+                    poedeploy_apt_app_source_allowed "$package" ||
+                        { poedeploy_repo_error 'The VS Code candidate no longer comes solely from Microsoft’s APT repository.'; return 1; }
+                    mapfile -t packages < <(poedeploy_apt_app_packages "$package")
+                    poedeploy_package_install "${packages[@]}" || return 1
                     INSTALLED_PACKAGES+=("$package")
                 fi
             done

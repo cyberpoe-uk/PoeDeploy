@@ -282,7 +282,7 @@ POE_BACKEND=apt
 poedeploy_package_installed() { [[ "$1" == thunderbird ]]; }
 poedeploy_apt_packages_available() { [[ "$1" != gimp && "$1" != firefox-esr ]]; }
 poedeploy_flatpak_available() { [[ "$1" == org.gimp.GIMP || "$1" == org.videolan.VLC ]]; }
-poedeploy_firefox_snap_available() { return 0; }
+poedeploy_app_snap_available() { [[ "$1" == firefox ]]; }
 poedeploy_apt_profile
 [[ "${APPLICATIONS[VLC\ (APT)]}" == vlc ]]
 [[ "${APPLICATIONS[GIMP\ (Flathub)]}" == flatpak:org.gimp.GIMP ]]
@@ -294,6 +294,52 @@ poedeploy_apt_validate_transaction() { [[ $# == 0 ]]; }
 poedeploy_apt_prepare_selection
 poedeploy_flatpak_available() { return 1; }
 if poedeploy_apt_prepare_selection; then exit 91; fi
+''')
+
+    def test_apt_catalog_selects_proton_vpn_spotify_and_vscode_providers(self):
+        self.shell(r'''
+POE_BACKEND=apt
+poedeploy_package_installed() { return 1; }
+poedeploy_apt_packages_available() { [[ "$1" != spotify-client && "$1" != code ]]; }
+poedeploy_flatpak_available() { [[ "$1" == com.spotify.Client ]]; }
+poedeploy_app_snap_available() { [[ "$1" == code ]]; }
+poedeploy_apt_profile
+[[ "${APPLICATIONS[Spotify\ (Flathub)]}" == flatpak:com.spotify.Client ]]
+[[ "${APPLICATIONS[Visual\ Studio\ Code\ (Snap,\ classic)]}" == snap:code ]]
+[[ "${APPLICATIONS[Proton\ VPN\ (APT)]}" == proton-vpn-gtk-app ]]
+SELECTED_SETUP_MODULES=([applications]=true)
+SELECTED_PACKAGES=(proton-vpn-gtk-app snap:code)
+poedeploy_apt_validate_transaction() { [[ "$*" == 'proton-vpn-gtk-app network-manager gnome-keyring' ]]; }
+poedeploy_apt_prepare_selection
+poedeploy_package_install() { [[ "$*" == 'proton-vpn-gtk-app network-manager gnome-keyring' ]]; }
+sudo() { [[ "$*" == 'snap install --channel=latest/stable --classic code' ]]; }
+poedeploy_apt_stage applications
+[[ "${INSTALLED_PACKAGES[*]}" == 'proton-vpn-gtk-app code' ]]
+''')
+
+    def test_apt_vscode_requires_an_unambiguous_microsoft_candidate(self):
+        self.shell(r'''
+apt-cache() {
+    case "$1" in
+        policy) echo '  Candidate: 2.0' ;;
+        madison)
+            echo 'code | 1.0 | https://other.example/repo stable/main amd64 Packages'
+            if [[ "$source_type" != other ]]; then
+                echo 'code | 2.0 | https://packages.microsoft.com/repos/code stable/main amd64 Packages'
+            fi
+            if [[ "$source_type" != microsoft ]]; then
+                echo 'code | 2.0 | https://other.example/repo stable/main amd64 Packages'
+            fi ;;
+    esac
+}
+source_type=microsoft
+poedeploy_apt_app_source_allowed code
+for source_type in other both; do
+    if poedeploy_apt_app_source_allowed code; then exit 99; fi
+done
+SELECTED_PACKAGES=(code)
+poedeploy_package_install() { exit 99; }
+if poedeploy_apt_stage applications; then exit 99; fi
 ''')
 
     def test_hyprland_config_copies_vendor_default_without_replacing_user_file(self):
