@@ -91,6 +91,75 @@ class RepositoryPreflightTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("-s --no-remove --no-install-recommends install -- git", calls)
 
+    def test_default_sources_are_release_specific_and_require_a_keyring(self):
+        result, _ = self.run_check(r'''
+keyrings=$(dirname "$INDEX")
+for distro in kali debian ubuntu; do
+    printf 'fixture' > "$keyrings/$distro-archive-keyring.gpg"
+done
+dpkg() { [[ "$*" == --print-architecture ]] && echo arm64; }
+POE_OS_ID=kali POE_OS_CODENAME=kali-rolling poedeploy_apt_default_sources "$keyrings"
+POE_OS_ID=debian POE_OS_VERSION=13 POE_OS_CODENAME=trixie poedeploy_apt_default_sources "$keyrings"
+POE_OS_ID=ubuntu POE_OS_VERSION=24.04 POE_OS_CODENAME=noble poedeploy_apt_default_sources "$keyrings"
+if POE_OS_ID=debian POE_OS_VERSION=13 POE_OS_CODENAME=bookworm poedeploy_apt_default_sources "$keyrings"; then exit 99; fi
+rm "$keyrings/kali-archive-keyring.gpg"
+if POE_OS_ID=kali POE_OS_CODENAME=kali-rolling poedeploy_apt_default_sources "$keyrings"; then exit 99; fi
+''', "ok")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Suites: kali-rolling", result.stdout)
+        self.assertIn("Suites: trixie-security", result.stdout)
+        self.assertIn("URIs: https://ports.ubuntu.com/ubuntu-ports", result.stdout)
+        self.assertIn("Suites: noble-security", result.stdout)
+        self.assertEqual(result.stdout.count("Signed-By:"), 5)
+
+    def test_empty_sources_are_recovered_without_overwriting_and_rolled_back_on_failure(self):
+        mock = r'''
+parts=$(dirname "$INDEX")
+POE_OS_ID=kali
+target="$parts/poedeploy-kali.sources"
+poedeploy_support_message() { printf '%s\n' "$*" >&2; }
+poedeploy_apt_default_sources() { echo 'Types: deb'; }
+sudo() { printf 'sudo %s\n' "$*" >> "$CALLS"; "$@"; }
+apt-config() { printf "LIST='/etc/apt/sources.list'\nPARTS='/etc/apt/sources.list.d/'\n"; }
+apt-get() {
+    case "$*" in
+        '--print-uris update')
+            if [[ "$MODE" == existing ]]; then
+                printf "'file:/mirror/Packages.xz' mirror_Packages 0\n"
+            fi
+            ;;
+        *indextargets*)
+            if [[ -f "$target" && "$MODE" != protected ]]; then printf 'Packages|%s\n' "$INDEX"; fi
+            ;;
+        *update*)
+            [[ "$MODE" != failed || ! -f "$target" ]] ;;
+        *) return 99 ;;
+    esac
+}
+ui_prompt() {
+    [[ "$2" == *'[y/N]'* ]] || return 99
+    if [[ "$MODE" == declined ]]; then printf -v "$1" n; else printf -v "$1" y; fi
+}
+eval "$(declare -f poedeploy_apt_restore_sources | sed '1s/poedeploy_apt_restore_sources/restore_sources_fixture/')"
+poedeploy_apt_restore_sources() { restore_sources_fixture "$parts"; }
+if [[ "$MODE" == protected ]]; then printf 'preserve me' > "$target"; fi
+if poedeploy_apt_preflight; then
+    [[ "$MODE" == ok && "$(< "$target")" == 'Types: deb' ]] || exit 99
+else
+    case "$MODE" in
+        protected) [[ "$(< "$target")" == 'preserve me' ]] ;;
+        failed|declined|existing) [[ ! -e "$target" ]] ;;
+        *) exit 99 ;;
+    esac
+fi
+'''
+        for mode in ("ok", "failed", "declined", "existing", "protected"):
+            with self.subTest(mode=mode):
+                result, calls = self.run_check(mock, mode)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual("sudo ln -T" in calls, mode in ("ok", "failed"))
+                self.assertEqual("APT sources restored" in result.stdout, mode == "ok")
+
     def test_apt_rejects_boot_dependency(self):
         result, calls = self.run_check(APT_MOCK, "boot_dependency")
         self.assertNotEqual(result.returncode, 0)

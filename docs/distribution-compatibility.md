@@ -29,8 +29,12 @@ APT checks index refresh and verifies that binary indexes exist. It looks for
 downloadable package candidates unless a package is already installed. It
 simulates the whole selection before running any setup stage and simulates
 each APT install again before applying it. APT transactions requesting
-removals or changing boot packages are rejected. PoeDeploy uses the enabled
-APT sources and their trust configuration and does not add source files.
+removals or changing boot packages are rejected. PoeDeploy accepts either APT
+source format and keeps existing repositories. If no active binary source
+exists, interactive setup can offer a separate official source file for Kali
+Rolling, Debian 12/13, or Ubuntu 22.04/24.04/26.04. The repair requires the
+distribution keyring already on disk, your confirmation, and a successful
+signed index refresh. A failed refresh removes the added file.
 The menu skips already-installed package-only sections and apps it can
 identify. Optional app labels show the source selected during planning.
 PoeDeploy prefers native APT packages and can use an existing user-level
