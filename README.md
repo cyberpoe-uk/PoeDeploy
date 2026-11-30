@@ -157,7 +157,7 @@ backups where the installer manages files.
 
 ### Optional applications
 
-Choose the applications you want. PoeDeck, VPN clients and security tools are
+Choose the applications you want. VPN clients and security tools are
 independent choices. See the [application list](#optional-applications).
 
 ### Default browser
@@ -202,9 +202,10 @@ behavior still require on-device testing.
 ## PoeDeck
 
 The desktop dashboard now lives in [PoeDeck](https://github.com/cyberpoe-uk/PoeDeck).
-It remains optional. Select **PoeDeck (dashboard)** on Arch or the **PoeDeck
-desktop dashboard** stage on Debian-compatible systems. PoeDeploy fetches the latest commit on PoeDeck’s `main` branch once per run and
-uses that same checkout for dependency planning and installation.
+Select **PoeDeck desktop dashboard** under **Setup sections** on Arch or
+Debian-compatible systems. PoeDeploy fetches the latest commit on PoeDeck’s
+`main` branch once per run and uses that checkout for dependency planning and
+installation.
 
 See PoeDeck's [installation and manual migration guide](https://github.com/cyberpoe-uk/PoeDeck#readme)
 and [feature guide](https://github.com/cyberpoe-uk/PoeDeck/blob/main/FEATURES.md).

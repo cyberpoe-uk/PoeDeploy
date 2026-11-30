@@ -6,7 +6,7 @@ install_poedeck_from_repository() (
     if [[ -z "${POEDECK_CHECKOUT_DIR:-}" ]]; then
         trap poedeck_checkout_cleanup EXIT
     fi
-    poedeck_install_latest "$@" || return 1
+    poedeck_install_latest "$@" || return $?
     if [[ " $* " != *' --dry-run '* && -d "${XDG_CONFIG_HOME:-$HOME/.config}/poedash" ]]; then
         python3 "$SCRIPT_DIR/installer/retire-poedash.py"
     fi
@@ -16,6 +16,32 @@ poedeploy_poedeck_selected() {
     [[ "${SELECTED_SETUP_MODULES[poedeck]:-false}" == true ]] ||
         [[ "${SELECTED_SETUP_MODULES[applications]:-false}" == true &&
            " ${SELECTED_PACKAGES[*]} " == *' @poedeck '* ]]
+}
+
+poedeploy_poedeck_flags() {
+    local config="${XDG_CONFIG_HOME:-$HOME/.config}/hypr/hyprland.lua" version
+    POEDECK_FLAGS=()
+    if [[ "${POE_BACKEND:-pacman}" == apt ]]; then POEDECK_FLAGS+=(--no-start); fi
+    if [[ -f "$config" && -O "$config" ]] &&
+       version=$(Hyprland --version 2>/dev/null) &&
+       [[ "$version" =~ Hyprland[[:space:]]+v?([0-9]+)\.([0-9]+) ]] &&
+       (( 10#${BASH_REMATCH[1]} > 0 || 10#${BASH_REMATCH[2]} >= 55 )); then
+        POEDECK_FLAGS+=(--hyprland-config "$config")
+    else
+        POEDECK_FLAGS+=(--no-integrate)
+    fi
+}
+
+poedeploy_poedeck_installed() {
+    [[ -x "$HOME/.local/bin/poedeck" && -f "${XDG_CONFIG_HOME:-$HOME/.config}/poedeck/install.json" ]]
+}
+
+install_poedeck_logged() {
+    if [[ -n "${POEDEPLOY_LOG:-}" ]]; then
+        install_poedeck_from_repository "$@" 2>&1 | tee -a -- "$POEDEPLOY_LOG"
+    else
+        install_poedeck_from_repository "$@"
+    fi
 }
 
 install_bundled_dashboard_application() {
@@ -40,13 +66,13 @@ install_bundled_dashboard_application() {
         ensure_command_dependencies python3:python
     fi
     if [[ "${POE_BACKEND:-pacman}" == apt && "$files_only" == true && "$non_interactive" == true ]]; then
-        if [[ -n "${POEDEPLOY_LOG:-}" && ( "${PD_UI_ACTIVE:-false}" != true || "${PD_TERMINAL_OWNED:-false}" == true ) ]]; then
-            install_poedeck_from_repository "$@" 2>&1 | tee -a -- "$POEDEPLOY_LOG" || status=$?
+        if [[ "${PD_UI_ACTIVE:-false}" != true || "${PD_TERMINAL_OWNED:-false}" == true ]]; then
+            install_poedeck_logged "$@" || status=$?
         else
             install_poedeck_from_repository "$@" || status=$?
         fi
     else
-        ui_run_interactive install_poedeck_from_repository "$@" || status=$?
+        ui_run_interactive install_poedeck_logged "$@" || status=$?
     fi
     if ((status == 0)); then
         INSTALLED_PACKAGES+=("$name")

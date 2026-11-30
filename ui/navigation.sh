@@ -86,6 +86,7 @@ ui_nav_choose() {
             up) selected=$(((selected + ${#options[@]} - 1) % ${#options[@]})) ;;
             down) selected=$(((selected + 1) % ${#options[@]})) ;;
             toggle)
+                menu_option_selectable "${options[$selected]}" || continue
                 if [[ "${checked[${options[$selected]}]:-false}" == true ]]; then
                     unset 'checked[${options[$selected]}]'
                 else checked["${options[$selected]}"]=true; fi
@@ -123,8 +124,32 @@ ui_nav_prompt() {
     return 130
 }
 
+section_menu_label() {
+    local module="$1" status="${SECTION_STATUS[$1]:-}"
+    printf '%s' "${SETUP_MODULE_LABELS[$module]}"
+    [[ -z "$status" ]] || printf ' (%s)' "$status"
+}
+
+application_menu_options() {
+    local app
+    {
+        for app in "${!APPLICATIONS[@]}"; do
+            [[ -n "${APPLICATION_STATUS[$app]:-}" ]] || printf '%s\n' "$app"
+        done
+        for app in "${!APPLICATION_STATUS[@]}"; do
+            printf '%s (%s)\n' "$app" "${APPLICATION_STATUS[$app]}"
+        done
+    } | sort
+}
+
+menu_option_selectable() {
+    case "$1" in
+        *' (installed)'|*' (present)'|*' (unavailable)') return 1 ;;
+    esac
+}
+
 interactive_plan() {
-    local screen=welcome previous=sections selection status module label defaults name summary
+    local screen=welcome previous=sections subtitle_from=sections selection status module label defaults name summary
     local -a options=() welcome_options=('Choose sections' 'Full setup' 'Exit')
     if [[ "${POE_BACKEND:-pacman}" == apt ]]; then
         welcome_options=('Choose sections' 'Full setup' 'Availability details' 'Exit')
@@ -171,8 +196,8 @@ interactive_plan() {
                 ;;
             sections)
                 options=(); defaults=''
-                for module in "${SETUP_MODULE_IDS[@]}"; do
-                    options+=("${SETUP_MODULE_LABELS[$module]}")
+                for module in "${SECTION_MENU_IDS[@]}"; do
+                    options+=("$(section_menu_label "$module")")
                     [[ "${SELECTED_SETUP_MODULES[$module]:-false}" != true ]] || defaults+="${SETUP_MODULE_LABELS[$module]}"$'\n'
                 done
                 if selection=$(printf '%s\n' "${options[@]}" | ui_nav_choose 'Setup sections' true "$defaults"); then
@@ -187,8 +212,13 @@ interactive_plan() {
                 else status=$?; [[ "$status" != 130 ]] || return 130; screen=welcome; fi
                 ;;
             applications)
-                if [[ "${SELECTED_SETUP_MODULES[applications]:-false}" != true ]]; then previous=sections; screen=review; continue; fi
-                mapfile -t options < <(printf '%s\n' "${!APPLICATIONS[@]}" | sort)
+                if [[ "${SELECTED_SETUP_MODULES[applications]:-false}" != true ]]; then
+                    SELECTED_APPS=(); SELECTED_PACKAGES=()
+                    previous=sections
+                    if poedeploy_poedeck_selected; then subtitle_from=$previous; screen=subtitle; else screen=review; fi
+                    continue
+                fi
+                mapfile -t options < <(application_menu_options)
                 defaults=$(printf '%s\n' "${SELECTED_APPS[@]}")
                 if selection=$(printf '%s\n' "${options[@]}" | ui_nav_choose 'Optional applications' true "$defaults"); then
                     SELECTED_APPS=(); SELECTED_PACKAGES=()
@@ -202,7 +232,8 @@ interactive_plan() {
                         esac
                     done
                     APPLICATIONS_ACTION='selected packages processed'
-                    if [[ " ${SELECTED_PACKAGES[*]} " == *' @poedeck '* ]]; then screen=subtitle; else previous=applications; screen=review; fi
+                    previous=applications
+                    if poedeploy_poedeck_selected; then subtitle_from=$previous; screen=subtitle; else screen=review; fi
                 else status=$?; [[ "$status" != 130 ]] || return 130; [[ "$RUN_MODE" != full ]] && screen=sections || screen=welcome; fi
                 ;;
             subtitle)
@@ -210,7 +241,7 @@ interactive_plan() {
                     name=${name:-${POEDECK_NAME:-PoeDeck}}
                     (( ${#name} <= 32 )) || continue
                     POEDECK_NAME=$name; previous=subtitle; screen=review
-                else status=$?; [[ "$status" != 130 ]] || return 130; screen=applications; fi
+                else status=$?; [[ "$status" != 130 ]] || return 130; screen=$subtitle_from; fi
                 ;;
             review)
                 summary="Mode: $RUN_MODE · ${#SELECTED_SETUP_MODULES[@]} setup sections"$'\n'

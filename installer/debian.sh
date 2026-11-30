@@ -154,6 +154,8 @@ poedeploy_apt_profile() {
     local module app package missing manager kernel
     local -a packages
     SETUP_MODULE_IDS=()
+    SECTION_STATUS=()
+    APPLICATION_STATUS=()
     APPLICATIONS=()
     APT_UNAVAILABLE=(
         'AUR is specific to Pacman. Fingerprint setup currently uses Arch packages.'
@@ -188,8 +190,13 @@ poedeploy_apt_profile() {
         APT_STAGE_PACKAGES[ml4w]=''
         APT_UNAVAILABLE+=('ML4W preview requires Debian or Kali, Hyprland 0.57 or newer, and the default ~/.config location.')
     fi
-    for module in base gpu nvidia nvidia_initramfs network ml4w hyprland timeshift zram sddm sddm_theme matebook_audio poedeck poedeck_power applications browser shares; do
+    SECTION_MENU_IDS=(base gpu nvidia nvidia_initramfs network ml4w hyprland timeshift zram sddm sddm_theme matebook_audio poedeck poedeck_power applications browser shares update yay plymouth uki fingerprint secure_boot tailscale)
+    for module in "${SECTION_MENU_IDS[@]}"; do
+        SECTION_STATUS[$module]=unavailable
         case "$module" in
+            update|yay|plymouth|uki|fingerprint|secure_boot|tailscale) continue ;;
+            poedeck)
+                if poedeploy_poedeck_installed; then SECTION_STATUS[$module]=installed; continue; fi ;;
             ml4w) [[ -n "${APT_STAGE_PACKAGES[ml4w]}" ]] || continue ;;
             nvidia)
                 poedeploy_apt_nvidia_present 2>/dev/null || continue
@@ -199,7 +206,7 @@ poedeploy_apt_profile() {
                 fi
                 case "${POE_OS_ID:-}" in
                     kali|debian)
-                        poedeploy_package_installed nvidia-driver && continue
+                        if poedeploy_package_installed nvidia-driver; then SECTION_STATUS[$module]=installed; continue; fi
                         if ! command -v update-initramfs >/dev/null || ! command -v lsinitramfs >/dev/null; then
                             APT_UNAVAILABLE+=('NVIDIA setup requires initramfs-tools.')
                             continue
@@ -207,7 +214,7 @@ poedeploy_apt_profile() {
                         APT_STAGE_PACKAGES[nvidia]="nvidia-detect ${APT_NVIDIA_DKMS_PACKAGES[*]} linux-headers-$(uname -r)"
                         ;;
                     ubuntu)
-                        if modinfo -k "$(uname -r)" -F filename nvidia_drm >/dev/null 2>&1; then continue; fi
+                        if modinfo -k "$(uname -r)" -F filename nvidia_drm >/dev/null 2>&1; then SECTION_STATUS[$module]=present; continue; fi
                         APT_STAGE_PACKAGES[nvidia]="ubuntu-drivers-common linux-headers-$(uname -r)"
                         ;;
                     *) continue ;;
@@ -229,6 +236,7 @@ poedeploy_apt_profile() {
                 elif [[ -z "${APT_STAGE_PACKAGES[nvidia_initramfs]}" ]] ||
                     { poedeploy_package_installed btrfs-progs &&
                       poedeploy_apt_initramfs_has_btrfs_tools "$kernel" 2>/dev/null; }; then
+                    SECTION_STATUS[$module]=present
                     continue
                 fi ;;
             sddm_theme)
@@ -250,7 +258,7 @@ poedeploy_apt_profile() {
         esac
         if [[ "$module" == sddm ]]; then
             case "$manager" in
-                sddm) continue ;;
+                sddm) SETUP_MODULE_LABELS[sddm]='SDDM login screen'; SECTION_STATUS[$module]=present; continue ;;
                 unknown) APT_UNAVAILABLE+=('Cannot determine the current display manager.'); continue ;;
             esac
         fi
@@ -258,74 +266,63 @@ poedeploy_apt_profile() {
             if poedeploy_apt_can_seed_hyprland; then
                 SETUP_MODULE_LABELS[hyprland]='Create the default Hyprland configuration'
                 SETUP_MODULE_IDS+=("$module")
+                unset 'SECTION_STATUS[$module]'
+            else
+                SECTION_STATUS[$module]=present
             fi
             continue
         fi
         read -ra packages <<< "${APT_STAGE_PACKAGES[$module]:-}"
         if missing=$(poedeploy_apt_missing_packages "${packages[@]}" 2>/dev/null); then
             case "$module" in
-                base|gpu|hyprland|timeshift|zram|network) [[ -n "$missing" ]] || continue ;;
+                base|gpu|hyprland|timeshift|zram|network)
+                    if [[ -z "$missing" ]]; then SECTION_STATUS[$module]=installed; continue; fi ;;
             esac
             SETUP_MODULE_IDS+=("$module")
+            unset 'SECTION_STATUS[$module]'
         else
             APT_UNAVAILABLE+=("${SETUP_MODULE_LABELS[$module]} requires packages absent from your enabled APT repositories.")
         fi
     done
     for app in "${!APT_APPLICATIONS[@]}"; do
         package=${APT_APPLICATIONS[$app]}
-        if [[ "$package" == @poedeck ]]; then
-            packages=() # Optional PoeDeck dependencies are checked after selection.
-        else
-            local app_id="${APT_FLATPAK_APPS[$app]:-}" snap_name="${APT_APP_SNAPS[$app]:-}" label
-            poedeploy_package_installed "$package" && continue
-            if [[ -n "$app_id" ]] && command -v flatpak >/dev/null &&
-               flatpak info "$app_id" >/dev/null 2>&1; then
-                continue
-            fi
-            if [[ -n "$snap_name" ]] && command -v snap >/dev/null &&
-               timeout 10 snap list "$snap_name" >/dev/null 2>&1; then
-                continue
-            fi
-            mapfile -t packages < <(poedeploy_apt_app_packages "$package")
-            if poedeploy_apt_app_source_allowed "$package" &&
-               poedeploy_apt_missing_packages "${packages[@]}" >/dev/null 2>&1; then
-                label="$app (APT)"
-                APPLICATIONS[$label]=$package
-            elif [[ -n "$app_id" ]] && poedeploy_flatpak_available "$app_id"; then
-                label="$app (Flathub)"
-                APPLICATIONS[$label]="flatpak:$app_id"
-            elif [[ -n "$snap_name" ]] && poedeploy_app_snap_available "$snap_name"; then
-                label="$app (Snap)"
-                if [[ "$snap_name" == code ]]; then label="$app (Snap, classic)"; fi
-                APPLICATIONS[$label]="snap:$snap_name"
-            elif poedeploy_apt_vendor_spec "$package" >/dev/null &&
-                 poedeploy_apt_missing_packages curl ca-certificates gpg >/dev/null 2>&1; then
-                APPLICATIONS["$app (enable vendor APT repository)"]="vendor:$package"
-            elif [[ "$package" == localsend ]] &&
-                 poedeploy_apt_missing_packages flatpak >/dev/null 2>&1; then
-                APPLICATIONS['LocalSend (enable Flathub)']='enable-flathub:org.localsend.localsend_app'
-            elif [[ "$package" == code ]]; then
-                APT_UNAVAILABLE+=('Visual Studio Code requires the official Microsoft APT repository or a working Snap service. Setup: https://code.visualstudio.com/docs/setup/linux')
-            elif [[ "$package" == spotify-client ]]; then
-                APT_UNAVAILABLE+=('Spotify requires its APT repository, a user-level Flathub remote, or a working Snap service. Setup: https://www.spotify.com/download/linux/')
-            else
-                APT_UNAVAILABLE+=("$app has no available package from its supported sources.")
-            fi
+        local app_id="${APT_FLATPAK_APPS[$app]:-}" snap_name="${APT_APP_SNAPS[$app]:-}" label
+        if poedeploy_package_installed "$package" ||
+           { [[ -n "$app_id" ]] && command -v flatpak >/dev/null && flatpak info "$app_id" >/dev/null 2>&1; } ||
+           { [[ -n "$snap_name" ]] && command -v snap >/dev/null && timeout 10 snap list "$snap_name" >/dev/null 2>&1; }; then
+            APPLICATION_STATUS[$app]=installed
             continue
         fi
-        if poedeploy_apt_missing_packages "${packages[@]}" >/dev/null 2>&1; then
-            APPLICATIONS[$app]=$package
+        mapfile -t packages < <(poedeploy_apt_app_packages "$package")
+        if poedeploy_apt_app_source_allowed "$package" &&
+           poedeploy_apt_missing_packages "${packages[@]}" >/dev/null 2>&1; then
+            label="$app (APT)"
+            APPLICATIONS[$label]=$package
+        elif [[ -n "$app_id" ]] && poedeploy_flatpak_available "$app_id"; then
+            label="$app (Flathub)"
+            APPLICATIONS[$label]="flatpak:$app_id"
+        elif [[ -n "$snap_name" ]] && poedeploy_app_snap_available "$snap_name"; then
+            label="$app (Snap)"
+            if [[ "$snap_name" == code ]]; then label="$app (Snap, classic)"; fi
+            APPLICATIONS[$label]="snap:$snap_name"
+        elif poedeploy_apt_vendor_spec "$package" >/dev/null &&
+             poedeploy_apt_missing_packages curl ca-certificates gpg >/dev/null 2>&1; then
+            APPLICATIONS["$app (enable vendor APT repository)"]="vendor:$package"
+        elif [[ "$package" == localsend ]] &&
+             poedeploy_apt_missing_packages flatpak >/dev/null 2>&1; then
+            APPLICATIONS['LocalSend (enable Flathub)']='enable-flathub:org.localsend.localsend_app'
         else
-            APT_UNAVAILABLE+=("$app requires packages absent from your enabled APT repositories.")
+            APPLICATION_STATUS[$app]=unavailable
+        fi
+        [[ "${APPLICATION_STATUS[$app]:-}" == unavailable ]] || continue
+        if [[ "$package" == code ]]; then
+            APT_UNAVAILABLE+=('Visual Studio Code requires the official Microsoft APT repository or a working Snap service. Setup: https://code.visualstudio.com/docs/setup/linux')
+        elif [[ "$package" == spotify-client ]]; then
+            APT_UNAVAILABLE+=('Spotify requires its APT repository, a user-level Flathub remote, or a working Snap service. Setup: https://www.spotify.com/download/linux/')
+        else
+            APT_UNAVAILABLE+=("$app has no available package from its supported sources.")
         fi
     done
-    if (( ! ${#APPLICATIONS[@]} )); then
-        local -a filtered=()
-        for module in "${SETUP_MODULE_IDS[@]}"; do
-            [[ "$module" == applications ]] || filtered+=("$module")
-        done
-        SETUP_MODULE_IDS=("${filtered[@]}")
-    fi
 }
 
 poedeploy_flatpak_available() {
@@ -463,19 +460,6 @@ poedeploy_apt_enable_localsend_flathub() {
     flatpak install --user --noninteractive flathub org.localsend.localsend_app//stable
 }
 
-poedeploy_apt_poedeck_flags() {
-    local config="${XDG_CONFIG_HOME:-$HOME/.config}/hypr/hyprland.lua" version
-    APT_POEDECK_FLAGS=(--no-start)
-    if [[ -f "$config" && -O "$config" ]] &&
-       version=$(Hyprland --version 2>/dev/null) &&
-       [[ "$version" =~ Hyprland[[:space:]]+v?([0-9]+)\.([0-9]+) ]] &&
-       (( 10#${BASH_REMATCH[1]} > 0 || 10#${BASH_REMATCH[2]} >= 55 )); then
-        APT_POEDECK_FLAGS+=(--hyprland-config "$config")
-    else
-        APT_POEDECK_FLAGS+=(--no-integrate)
-    fi
-}
-
 poedeploy_apt_can_seed_hyprland() {
     local config_dir="${1:-${XDG_CONFIG_HOME:-$HOME/.config}/hypr}"
     local example="${2:-/usr/share/hypr/hyprland.lua}"
@@ -528,12 +512,12 @@ poedeploy_apt_install_poedeck() {
     manifest=$(poedeploy_poedeck_apt_packages) || return 1
     mapfile -t packages <<< "$manifest"
     poedeploy_package_install "${packages[@]}" || return 1
-    poedeploy_apt_poedeck_flags
+    poedeploy_poedeck_flags
     [[ "$POEDECK_NAME" == PoeDeck ]] || name_flags=(--name "$POEDECK_NAME")
     install_bundled_dashboard_application PoeDeck poedeck --skip-deps --non-interactive \
-        "${name_flags[@]}" "${APT_POEDECK_FLAGS[@]}"
+        "${name_flags[@]}" "${POEDECK_FLAGS[@]}"
     [[ "${FAILED_PACKAGES[*]}" != *PoeDeck* ]] || return 1
-    if [[ " ${APT_POEDECK_FLAGS[*]} " == *' --no-integrate '* ]]; then
+    if [[ " ${POEDECK_FLAGS[*]} " == *' --no-integrate '* ]]; then
         info 'Automatic startup requires Hyprland 0.55+ and a user-owned Lua configuration.'
         info 'Start PoeDeck from a Wayland session with ~/.local/bin/poedeck start.'
     else
@@ -867,8 +851,9 @@ poedeploy_apt_show_capabilities() {
 poedeploy_apt_choose_applications() {
     local app answer
     local -a names=()
-    mapfile -t names < <(printf '%s\n' "${!APPLICATIONS[@]}" | sort)
+    mapfile -t names < <(application_menu_options)
     for app in "${names[@]}"; do
+        if ! menu_option_selectable "$app"; then printf '  %s\n' "$app"; continue; fi
         ui_prompt answer "Install $app? [y/N]: " || return 1
         if [[ "$answer" =~ ^([Yy]|[Yy][Ee][Ss])$ ]]; then
             SELECTED_APPS+=("$app")

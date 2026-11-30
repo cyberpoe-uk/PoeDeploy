@@ -92,7 +92,11 @@ declare -A VERIFIED_PLYMOUTH_UKIS=()
 UKI_ACTION="not selected"
 
 RUN_MODE="full"
-SETUP_MODULE_IDS=(update yay base gpu network plymouth uki timeshift ml4w sddm fingerprint applications browser shares tailscale secure_boot matebook_audio)
+ARCH_BASE_PACKAGES=(git curl wget jq zip unzip less iproute2 iputils bind openssh
+    openbsd-netcat traceroute mtr tcpdump ethtool rsync nfs-utils cifs-utils
+    smbclient whois nano pciutils procps-ng psmisc xdg-utils)
+SETUP_MODULE_IDS=(update yay base gpu network plymouth uki timeshift ml4w sddm fingerprint applications browser shares tailscale secure_boot matebook_audio poedeck)
+SECTION_MENU_IDS=("${SETUP_MODULE_IDS[@]}")
 declare -A SETUP_MODULE_LABELS=(
     [update]="System update"
     [yay]="AUR helper (yay)"
@@ -105,6 +109,7 @@ declare -A SETUP_MODULE_LABELS=(
     [ml4w]="ML4W desktop"
     [sddm]="SDDM login screen"
     [fingerprint]="Fingerprint authentication"
+    [poedeck]="PoeDeck desktop dashboard"
     [applications]="Optional applications"
     [browser]="Default browser"
     [shares]="SMB / NFS shares"
@@ -112,7 +117,7 @@ declare -A SETUP_MODULE_LABELS=(
     [matebook_audio]="Huawei MateBook 14s audio workaround"
     [secure_boot]="Secure Boot: keys, enrollment and signing"
 )
-declare -A SELECTED_SETUP_MODULES=()
+declare -A SELECTED_SETUP_MODULES=() SECTION_STATUS=() APPLICATION_STATUS=()
 PROCESSED_SETUP_MODULES=()
 
 # ------------------------------------------------------------
@@ -434,8 +439,8 @@ choose_checklist() {
 choose_setup_checklist() {
     local module selection label matched
     local -a options=()
-    for module in "${SETUP_MODULE_IDS[@]}"; do
-        options+=("${SETUP_MODULE_LABELS[$module]}")
+    for module in "${SECTION_MENU_IDS[@]}"; do
+        options+=("$(section_menu_label "$module")")
     done
 
     echo
@@ -453,6 +458,7 @@ choose_setup_checklist() {
         fi
         SELECTED_SETUP_MODULES=()
         while IFS= read -r label; do
+            menu_option_selectable "$label" || continue
             matched=false
             for module in "${SETUP_MODULE_IDS[@]}"; do
                 if [[ "$label" == "${SETUP_MODULE_LABELS[$module]}" ]]; then
@@ -467,7 +473,8 @@ choose_setup_checklist() {
                 return 1
             fi
         done <<< "$selection"
-        return 0
+        (("${#SELECTED_SETUP_MODULES[@]}")) && return 0
+        warning "Select at least one available section."
     done
 }
 
@@ -533,13 +540,13 @@ choose_setup_modules() {
     while true; do
         echo
         info "Choose the setup sections for this run. [x] marks selected sections."
-        for index in "${!SETUP_MODULE_IDS[@]}"; do
-            module="${SETUP_MODULE_IDS[$index]}"
+        for index in "${!SECTION_MENU_IDS[@]}"; do
+            module="${SECTION_MENU_IDS[$index]}"
             marker=" "
             if [[ "${SELECTED_SETUP_MODULES[$module]:-false}" == true ]]; then
                 marker="x"
             fi
-            printf '  [%s] %2d. %s\n' "$marker" "$((index + 1))" "${SETUP_MODULE_LABELS[$module]}"
+            printf '  [%s] %2d. %s\n' "$marker" "$((index + 1))" "$(section_menu_label "$module")"
         done
         echo "Enter numbers to toggle, for example 6 11. You can also enter all, none, run, or quit."
         if ! ui_prompt input "Selection: "; then
@@ -566,17 +573,18 @@ choose_setup_modules() {
                 ((${#tokens[@]} > 0)) || valid=false
                 for token in "${tokens[@]}"; do
                     if [[ ! "$token" =~ ^[0-9]{1,2}$ ]] ||
-                       ((10#$token < 1 || 10#$token > ${#SETUP_MODULE_IDS[@]})); then
+                       ((10#$token < 1 || 10#$token > ${#SECTION_MENU_IDS[@]})); then
                         valid=false
                         break
                     fi
                 done
                 if [[ "$valid" != true ]]; then
-                    warning "Enter section numbers between 1 and ${#SETUP_MODULE_IDS[@]}, or a menu command."
+                    warning "Enter section numbers between 1 and ${#SECTION_MENU_IDS[@]}, or a menu command."
                     continue
                 fi
                 for token in "${tokens[@]}"; do
-                    module="${SETUP_MODULE_IDS[$((10#$token - 1))]}"
+                    module="${SECTION_MENU_IDS[$((10#$token - 1))]}"
+                    [[ -z "${SECTION_STATUS[$module]:-}" ]] || continue
                     if [[ "${SELECTED_SETUP_MODULES[$module]:-false}" == true ]]; then
                         unset 'SELECTED_SETUP_MODULES[$module]'
                     else
@@ -831,33 +839,7 @@ install_base_tools() {
 
     info "Checking base system/network tools..."
 
-    sudo pacman -S --needed --noconfirm \
-        git \
-        curl \
-        wget \
-        jq \
-        zip \
-        unzip \
-        less \
-        iproute2 \
-        iputils \
-        bind \
-        openssh \
-        openbsd-netcat \
-        traceroute \
-        mtr \
-        tcpdump \
-        ethtool \
-        rsync \
-        nfs-utils \
-        cifs-utils \
-        smbclient \
-        whois \
-        nano \
-        pciutils \
-        procps-ng \
-        psmisc \
-        xdg-utils
+    sudo pacman -S --needed --noconfirm "${ARCH_BASE_PACKAGES[@]}"
 
     success "Base tools checked."
 
@@ -3218,8 +3200,6 @@ declare -A APPLICATIONS=(
 
     ["Burp Suite (official PortSwigger installer)"]="@burp"
 
-    ["PoeDeck (dashboard)"]="@poedeck"
-
     ["Proton VPN"]="proton-vpn-gtk-app"
 
     ["Tailscale"]="tailscale"
@@ -3231,6 +3211,39 @@ declare -A APPLICATIONS=(
     ["OBS Studio"]="obs-studio"
 
 )
+
+poedeploy_arch_menu_status() {
+    local app module package
+    local -a available=()
+    local base_installed=true
+    SECTION_STATUS=()
+    APPLICATION_STATUS=()
+    command -v yay >/dev/null && SECTION_STATUS[yay]=installed
+    poedeploy_package_installed timeshift && SECTION_STATUS[timeshift]=installed
+    for package in "${ARCH_BASE_PACKAGES[@]}"; do
+        if ! poedeploy_package_installed "$package"; then base_installed=false; break; fi
+    done
+    [[ "$base_installed" != true ]] || SECTION_STATUS[base]=installed
+    poedeploy_poedeck_installed && SECTION_STATUS[poedeck]=installed
+    systemctl is-enabled --quiet NetworkManager.service 2>/dev/null &&
+        systemctl is-active --quiet NetworkManager.service 2>/dev/null &&
+        SECTION_STATUS[network]=present
+    if ! matebook_audio_product_matches || ! matebook_audio_subsystem_matches; then
+        SECTION_STATUS[matebook_audio]=unavailable
+    fi
+    for app in "${!APPLICATIONS[@]}"; do
+        case "${APPLICATIONS[$app]}" in
+            @blackarch)
+                pacman-conf --repo-list 2>/dev/null | grep -qx blackarch && APPLICATION_STATUS[$app]=present ;;
+            @*) ;;
+            *) poedeploy_package_installed "${APPLICATIONS[$app]}" && APPLICATION_STATUS[$app]=installed ;;
+        esac
+    done
+    for module in "${SECTION_MENU_IDS[@]}"; do
+        [[ -n "${SECTION_STATUS[$module]:-}" ]] || available+=("$module")
+    done
+    SETUP_MODULE_IDS=("${available[@]}")
+}
 
 select_applications() {
 
@@ -3256,17 +3269,7 @@ select_applications() {
     SELECTED_APPS=()
     SELECTED_PACKAGES=()
 
-    for app in "${!APPLICATIONS[@]}"; do
-
-        options+=("$app")
-
-    done
-
-    mapfile -t options < <(
-
-        printf '%s\n' "${options[@]}" | sort
-
-    )
+    mapfile -t options < <(application_menu_options)
 
     SELECTED_APPS=()
     if ! selection=$(printf '%s\n' "${options[@]}" |
@@ -3276,7 +3279,10 @@ select_applications() {
         return 0
     fi
     if [[ -n "$selection" ]]; then
-        mapfile -t SELECTED_APPS <<< "$selection"
+        local selected_app
+        while IFS= read -r selected_app; do
+            if menu_option_selectable "$selected_app"; then SELECTED_APPS+=("$selected_app"); fi
+        done <<< "$selection"
     fi
 
     if [[ ${#SELECTED_APPS[@]} -eq 0 ||
@@ -3308,20 +3314,6 @@ select_applications() {
         fi
 
     done
-
-    if [[ " ${SELECTED_PACKAGES[*]} " == *" @poedeck "* ]]; then
-        local requested_name
-        if ! ui_prompt requested_name "Dashboard subtitle [PoeDeck]: "; then
-            requested_name=""
-        fi
-        requested_name=${requested_name:-PoeDeck}
-        if (( ${#requested_name} > 32 )) || [[ "$requested_name" == *$'\n'* || "$requested_name" == *$'\r'* ]]; then
-            warning "Dashboard subtitle must contain 1–32 printable characters. Using PoeDeck."
-            requested_name="PoeDeck"
-        fi
-        POEDECK_NAME="$requested_name"
-    fi
-
 
     echo
 
@@ -4450,6 +4442,12 @@ run_setup_module() {
         ml4w) ensure_command_dependencies curl:curl; install_ml4w ;;
         sddm) wait_for_pacman_lock; choose_sddm_setup ;;
         fingerprint) setup_fingerprint ;;
+        poedeck)
+            wait_for_pacman_lock
+            poedeploy_poedeck_flags
+            install_bundled_dashboard_application PoeDeck poedeck --non-interactive \
+                --name "$POEDECK_NAME" "${POEDECK_FLAGS[@]}"
+            ;;
         applications)
             wait_for_pacman_lock
             install_selected_applications
@@ -4608,9 +4606,7 @@ poedeploy_prepare_arch_repositories() {
     # existing full-upgrade and optional AUR workflows unchanged.
     local -a repo_packages=(bash)
     if [[ "${SELECTED_SETUP_MODULES[base]:-false}" == true ]]; then
-        repo_packages+=(git curl wget jq zip unzip less iproute2 iputils bind openssh
-            openbsd-netcat traceroute mtr tcpdump ethtool rsync nfs-utils cifs-utils
-            smbclient whois nano pciutils procps-ng psmisc xdg-utils)
+        repo_packages+=("${ARCH_BASE_PACKAGES[@]}")
     fi
     if [[ "${SELECTED_SETUP_MODULES[yay]:-false}" == true ]] && ! command -v yay >/dev/null; then
         repo_packages+=(git base-devel)
@@ -4627,7 +4623,7 @@ poedeploy_prepare_arch_repositories() {
     # Keep local-only repair and verification runs usable without a network.
     # Package-heavy stages get a repository preflight before any work starts.
     local repo_stage needs_repo_check=false
-    for repo_stage in update yay base gpu network plymouth timeshift ml4w sddm fingerprint applications tailscale matebook_audio; do
+    for repo_stage in update yay base gpu network plymouth timeshift ml4w sddm fingerprint poedeck applications tailscale matebook_audio; do
         if [[ "${SELECTED_SETUP_MODULES[$repo_stage]:-false}" == true ]]; then
             needs_repo_check=true
             break
@@ -4652,10 +4648,8 @@ main() {
         case "$dashboard_target" in
             poedeck)
                 local -a flags=(--skip-deps --non-interactive)
-                if [[ "${POE_BACKEND:-pacman}" == apt ]]; then
-                    poedeploy_apt_poedeck_flags
-                    flags+=("${APT_POEDECK_FLAGS[@]}")
-                fi
+                poedeploy_poedeck_flags
+                flags+=("${POEDECK_FLAGS[@]}")
                 install_bundled_dashboard_application "PoeDeck update" poedeck "${flags[@]}"
                 ;;
             *) die "Unknown dashboard: $2" ;;
@@ -4701,6 +4695,7 @@ main() {
         fi
     else
         check_arch
+        poedeploy_arch_menu_status
     fi
 
     local planning_complete=false planning_status
@@ -4747,19 +4742,33 @@ main() {
         fi
     fi
 
+    if [[ "$planning_complete" != true ]] && poedeploy_poedeck_selected; then
+        local requested_name
+        if ! ui_prompt requested_name "Dashboard subtitle [PoeDeck]: "; then
+            requested_name=""
+        fi
+        requested_name=${requested_name:-PoeDeck}
+        if (( ${#requested_name} > 32 )) || [[ "$requested_name" == *$'\n'* || "$requested_name" == *$'\r'* ]]; then
+            warning "Dashboard subtitle must contain 1–32 printable characters. Using PoeDeck."
+            requested_name="PoeDeck"
+        fi
+        POEDECK_NAME="$requested_name"
+    fi
+
     if poedeploy_poedeck_selected; then
         # Prepare in the parent shell so the APT pipeline and stage workers share the checkout.
-        if [[ "${POE_BACKEND:-pacman}" == apt ]] && ! command -v git >/dev/null; then
+        if ! command -v git >/dev/null; then
             poedeploy_package_install git || return 1
         fi
         trap poedeck_checkout_cleanup EXIT
-        poedeck_prepare_checkout || return 1
+        [[ -n "${POEDEPLOY_LOG:-}" ]] || pd_logger_init
+        poedeck_prepare_checkout 2> >(tee -a "$POEDEPLOY_LOG" >&2) || return 1
     fi
     if [[ "${POE_BACKEND:-pacman}" == apt ]]; then
         poedeploy_apt_prepare_selection apply 2>&1 | tee -a "$POEDEPLOY_LOG" || return 1
     else
         poedeploy_prepare_arch_repositories || return 1
-        pd_logger_init
+        [[ -n "${POEDEPLOY_LOG:-}" ]] || pd_logger_init
     fi
     local -a selected_stage_names=()
     local module

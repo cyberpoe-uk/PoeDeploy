@@ -88,7 +88,7 @@ switch or restart the display manager.
 
 ## PoeDeck and MateBook setup
 
-PoeDeck has its own APT setup section. Battery profiles are a separate opt-in
+PoeDeck has its own setup section on Arch and APT. Battery profiles are a separate opt-in
 for machines with an internal battery. The installer can use the existing
 supported power manager or install `power-profiles-daemon` when no competing
 manager is detected. The policy verifies the backend before changing profiles.

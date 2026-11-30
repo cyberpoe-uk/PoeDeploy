@@ -42,8 +42,7 @@ install_selected_applications
     def test_dashboard_choice_uses_bundled_installer(self):
         output = self.check(r'''
 install_bundled_dashboard_application() { printf 'DASHBOARD:%s:%s:%s\n' "$1" "$2" "${3:-}"; }
-SELECTED_PACKAGES=(@poedeck)
-install_selected_applications
+run_setup_module poedeck
 ''')
         self.assertIn('DASHBOARD:PoeDeck:poedeck:--non-interactive', output)
 
@@ -52,9 +51,8 @@ install_selected_applications
 gum() { :; }
 choose_checklist() {
     options=$(cat)
-    [[ "$options" == *'PoeDeck (dashboard)'* ]] || exit 91
+    [[ "$options" != *PoeDeck* ]] || exit 91
     [[ "$options" == *'Burp Suite (official PortSwigger installer)'* ]] || exit 93
-    [[ "${APPLICATIONS["PoeDeck (dashboard)"]}" == @poedeck ]] || exit 94
     echo 'Security tools (requires BlackArch repository)'
 }
 select_applications
@@ -63,14 +61,22 @@ select_applications
 
     def test_poedeck_name_is_collected_before_background_installation(self):
         self.check(r'''
-gum() { :; }
-choose_checklist() { cat >/dev/null; echo 'PoeDeck (dashboard)'; }
-select_applications <<< 'Office Dashboard'
-[[ "$POEDECK_NAME" == 'Office Dashboard' ]]
-install_bundled_dashboard_application() {
-    [[ "$*" == 'PoeDeck poedeck --non-interactive --name Office Dashboard' ]]
+ui_nav_choose() {
+    case "$1" in
+        Welcome) echo 'Choose sections' ;;
+        'Setup sections') echo 'PoeDeck desktop dashboard' ;;
+        'Review plan') echo 'Install selected sections' ;;
+        *) exit 91 ;;
+    esac
 }
-install_selected_applications
+ui_nav_prompt() { printf -v "$1" '%s' 'Office Dashboard'; }
+interactive_plan
+[[ "$POEDECK_NAME" == 'Office Dashboard' ]]
+poedeploy_poedeck_flags() { POEDECK_FLAGS=(--no-integrate); }
+install_bundled_dashboard_application() {
+    [[ "$*" == 'PoeDeck poedeck --non-interactive --name Office Dashboard --no-integrate' ]]
+}
+run_setup_module poedeck
 ''')
 
     def test_noninteractive_dashboard_refresh_dispatches_without_setup_menu(self):
@@ -102,7 +108,7 @@ source "$SCRIPT_DIR/installer/debian.sh"
 poedeck_prepare_checkout() { :; }
 poedeploy_poedeck_apt_packages() { :; }
 poedeploy_package_install() { :; }
-poedeploy_apt_poedeck_flags() { APT_POEDECK_FLAGS=(); }
+poedeploy_poedeck_flags() { POEDECK_FLAGS=(); }
 install_bundled_dashboard_application() { FAILED_PACKAGES+=("$1"); }
 if poedeploy_apt_install_poedeck; then exit 91; fi
 ''')

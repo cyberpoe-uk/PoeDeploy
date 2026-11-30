@@ -572,18 +572,40 @@ pipx() {
 poedeploy_ml4w_install_hyprmod
 ''', FIXTURE=tmp)
 
+    def test_apt_menu_keeps_detected_statuses_visible(self):
+        self.shell(r'''
+POE_BACKEND=apt
+POE_OS_ID=kali
+APT_APPLICATIONS=([VLC]=vlc [GIMP]=gimp)
+poedeploy_package_installed() { [[ "$1" == vlc ]]; }
+poedeploy_apt_missing_packages() { [[ "$*" != gimp ]]; }
+poedeploy_apt_app_source_allowed() { return 0; }
+poedeploy_flatpak_available() { return 1; }
+poedeploy_apt_display_manager() { echo sddm; }
+poedeploy_ml4w_apt_packages() { return 1; }
+poedeploy_poedeck_installed() { return 0; }
+poedeploy_apt_profile
+[[ "$(section_menu_label sddm)" == 'SDDM login screen (present)' ]]
+[[ "$(section_menu_label poedeck)" == 'PoeDeck desktop dashboard (installed)' ]]
+[[ "$(section_menu_label uki)" == 'Unified kernel images (UKI) (unavailable)' ]]
+[[ "$(application_menu_options)" == $'GIMP (unavailable)\nVLC (installed)' ]]
+[[ " ${SETUP_MODULE_IDS[*]} " != *' poedeck '* ]]
+[[ ! -v APPLICATIONS[VLC] ]]
+''')
+
     def test_poedeck_autostart_checks_lua_and_version(self):
         with tempfile.TemporaryDirectory() as tmp:
             config = Path(tmp) / "hypr/hyprland.lua"
             config.parent.mkdir()
             config.touch()
             self.shell(r'''
+POE_BACKEND=apt
 Hyprland() { echo 'Hyprland 0.55.1'; }
-poedeploy_apt_poedeck_flags
-[[ "${APT_POEDECK_FLAGS[*]}" == "--no-start --hyprland-config $XDG_CONFIG_HOME/hypr/hyprland.lua" ]]
+poedeploy_poedeck_flags
+[[ "${POEDECK_FLAGS[*]}" == "--no-start --hyprland-config $XDG_CONFIG_HOME/hypr/hyprland.lua" ]]
 Hyprland() { echo 'Hyprland 0.54.0'; }
-poedeploy_apt_poedeck_flags
-[[ "${APT_POEDECK_FLAGS[*]}" == '--no-start --no-integrate' ]]
+poedeploy_poedeck_flags
+[[ "${POEDECK_FLAGS[*]}" == '--no-start --no-integrate' ]]
 ''', XDG_CONFIG_HOME=tmp)
 
     def test_rejected_transaction_never_calls_package_install(self):

@@ -13,6 +13,7 @@ class Navigation(unittest.TestCase):
         self.check(r'''
 matebook_audio_product_matches() { return 1; }
 matebook_audio_subsystem_matches() { exit 91; }
+ui_nav_prompt() { printf -v "$1" %s PoeDeck; }
 ui_nav_choose() {
     case "$1" in
         Welcome) echo 'Full setup' ;;
@@ -56,6 +57,7 @@ interactive_plan
         self.check(r'''
 matebook_audio_product_matches() { return 0; }
 matebook_audio_subsystem_matches() { return 0; }
+ui_nav_prompt() { printf -v "$1" %s PoeDeck; }
 ui_nav_choose() {
     case "$1" in Welcome) echo 'Full setup' ;; 'Optional applications') : ;; 'Review plan') echo 'Install selected sections' ;; esac
 }
@@ -87,26 +89,35 @@ interactive_plan
 rm "$navigation_index"
 ''')
 
-    def test_subtitle_back_edits_apps_instead_of_installing_old_selection(self):
+    def test_poedeck_is_a_section_and_subtitle_back_returns_to_sections(self):
         self.check(r'''
-app_round=$(mktemp)
-echo 0 > "$app_round"
+section_round=$(mktemp)
+echo 0 > "$section_round"
+SECTION_STATUS[yay]=installed
+SECTION_STATUS[matebook_audio]=unavailable
+APPLICATION_STATUS[Firefox]=installed
 ui_nav_choose() {
+    local options n
+    options=$(cat)
     case "$1" in
         Welcome) echo 'Choose sections' ;;
-        'Setup sections') echo 'Optional applications' ;;
+        'Setup sections')
+            [[ "$options" == *'AUR helper (yay) (installed)'* ]] || exit 91
+            [[ "$options" == *'audio workaround (unavailable)'* ]] || exit 92
+            [[ "$options" == *'PoeDeck desktop dashboard'* ]] || exit 93
+            read -r n < "$section_round"
+            echo "$((n + 1))" > "$section_round"
+            if ((n == 0)); then echo 'PoeDeck desktop dashboard'; else echo 'Optional applications'; fi ;;
         'Optional applications')
-            local n
-            read -r n < "$app_round"
-            echo "$((n + 1))" > "$app_round"
-            if ((n == 0)); then echo 'PoeDeck (dashboard)'; else echo 'Firefox'; fi ;;
+            [[ "$options" == *'Firefox (installed)'* && "$options" != *PoeDeck* ]] || exit 94
+            echo VLC ;;
         'Review plan') echo 'Install selected sections' ;;
     esac
 }
 ui_nav_prompt() { return 125; }
 interactive_plan
-[[ "${SELECTED_PACKAGES[*]}" == firefox ]]
-rm "$app_round"
+[[ "${SELECTED_PACKAGES[*]}" == "vlc vlc-plugins-all" && -z "${SELECTED_SETUP_MODULES[poedeck]:-}" ]]
+rm "$section_round"
 ''')
 
     def test_backspace_at_welcome_does_not_cancel_until_escape(self):

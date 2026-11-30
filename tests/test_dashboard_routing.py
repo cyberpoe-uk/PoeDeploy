@@ -31,9 +31,10 @@ check_not_root() { :; }
 check_arch() { :; }
 validate_dashboard_update_target() { :; }
 pd_logger_init() { :; }
+poedeploy_poedeck_flags() { POEDECK_FLAGS=(--no-integrate); }
 install_bundled_dashboard_application() {
     case "$2" in
-        poedeck) [[ "$*" == 'PoeDeck update poedeck --skip-deps --non-interactive' ]] || exit 91 ;;
+        poedeck) [[ "$*" == 'PoeDeck update poedeck --skip-deps --non-interactive --no-integrate' ]] || exit 91 ;;
         *) exit 93 ;;
     esac
 }
