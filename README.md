@@ -4,50 +4,26 @@
   <img src="assets/poedeploy-logo.png" alt="PoeDeploy" width="480">
 </p>
 
-An interactive Linux setup script, with a Hyprland desktop dashboard and
-optional applications, networking, boot and hardware integrations.
+PoeDeploy is an interactive Linux setup tool for Arch, with a Debian-family APT
+preview. Pick individual sections or review a full setup plan for your desktop,
+applications, networking, and supported hardware.
 
-I started PoeDeploy for my own machines and am opening it up so other people can
-use the same workflows. Choose one component or run the full setup. You can
-review and change the plan before installation starts.
-
-[Start](#start-poedeploy) · [Components](#available-components) ·
-[PoeDeck](#poedeck) · [Applications](#optional-applications) ·
-[Development and AI](#development-and-ai)
-
-## Debian-family development preview
-
-PoeDeploy detects Arch, Debian, Kali and Ubuntu
-automatically. The APT preview uses the same setup menus, progress screen and
-log as Arch. It displays sections based on your enabled repositories and
-explains which features are unavailable. Full setup displays those exclusions
-before you choose applications. See the
-[distribution compatibility matrix](docs/distribution-compatibility.md).
-
-For a read-only inventory from this branch, run `bash poedeploy.sh --plan` on
-an APT system. To try interactive setup, run `bash poedeploy.sh` as your normal
-user. The launcher selects the current `main` archive on APT and
-stable tags on Arch. The public stable launcher is documented below.
-
-Request distribution support or report a failed preflight with the detected
-distribution, version and relevant sanitized output.
-[Open an issue](https://github.com/cyberpoe-uk/PoeDeploy/issues).
+[Start](#start-poedeploy) · [Compatibility](#distribution-compatibility) ·
+[Setup sections](#available-components) · [PoeDeck](#poedeck) ·
+[Applications](#optional-applications)
 
 ## Start PoeDeploy
 
-Use an installed Arch Linux system and run as your normal desktop user. PoeDeploy
-asks for sudo only for operations that need it. Desktop features target Hyprland,
-GTK and ML4W. Hardware-specific components are conditional, not universal fixes.
-This script does not partition disks or replace an Arch installation guide.
+Run PoeDeploy on an installed system as your normal desktop user. PoeDeploy
+asks for sudo when a selected operation requires it.
 
 ```bash
 bash <(curl -fsSL https://cyberpoe.uk/poedeploy-latest)
 ```
 
-The launcher selects the highest stable version tag (`vMAJOR.MINOR.PATCH`) and
-displays its version. See the [stable tags](https://github.com/cyberpoe-uk/PoeDeploy/tags).
-If Git is missing, it asks before installing it. A checkout of `main` can contain
-changes beyond the stable tag:
+The launcher selects the highest [stable tag](https://github.com/cyberpoe-uk/PoeDeploy/tags)
+on Arch and the current `main` archive for the APT preview. You can also clone
+the repository to inspect or test the current source.
 
 ```bash
 git clone https://github.com/cyberpoe-uk/PoeDeploy.git
@@ -63,7 +39,23 @@ the Huawei audio workaround unless the exact supported hardware is detected.
   <img src="assets/screenshots/installer-welcome.png" alt="PoeDeploy first menu with blue ASCII artwork and Choose sections, Full setup and Exit options" width="850">
 </p>
 
-### Change your mind before installing
+## Distribution compatibility
+
+- **Arch** — Pacman setup, optional AUR apps, ML4W, desktop integration, and
+  supported boot and hardware workflows.
+- **Debian, Kali, and Ubuntu** — The APT preview uses the same planning screens,
+  progress, and log. PoeDeploy checks package candidates and simulates selected
+  transactions before applying them. Available sections depend on your
+  distribution and enabled repositories.
+- **Desktop** — PoeDeck is available on both package backends. PoeDeploy offers
+  the ML4W desktop preview on compatible Debian and Kali setups. Arch-specific
+  boot workflows stay on Arch.
+
+See the [compatibility matrix](docs/distribution-compatibility.md) for
+distribution requirements and validation details. Use `bash poedeploy.sh --plan`
+on an APT system for a read-only inventory.
+
+## Plan and review your setup
 
 Interactive planning includes Welcome, setup sections, optional applications,
 the dashboard subtitle and a final review. Arrow keys or `j/k` move, Space or `x`
@@ -76,7 +68,7 @@ Choices remain available when you go back. The review screen also has explicit
 No installer actions run until you select **Install selected sections**.
 Noninteractive terminals retain the numbered fallback interface.
 
-Going back changes the plan, not completed system changes. Once installation has
+Once installation has
 started, Ctrl+C stops the current operation using its normal cancellation flow.
 Packages, keys and boot changes that already completed are not automatically
 uninstalled or rolled back. Optional failures offer retry or skip where supported.
@@ -96,6 +88,10 @@ To inspect an example progress view without changing the system:
 ```bash
 bash poedeploy.sh --preview
 ```
+
+<p align="center">
+  <img src="assets/screenshots/installer-preview.png" alt="PoeDeploy preview on Arch Linux showing staged progress and the final summary" width="730">
+</p>
 
 ## Available components
 
@@ -203,13 +199,13 @@ behavior still require on-device testing.
 
 ## PoeDeck
 
-The desktop dashboard now lives in [PoeDeck](https://github.com/cyberpoe-uk/PoeDeck).
 Select **PoeDeck desktop dashboard** under **Setup sections** on Arch or
-Debian-compatible systems. PoeDeploy fetches the latest commit on PoeDeck’s
-`main` branch once per run and uses that checkout for dependency planning and
-installation.
+Debian-compatible systems. It includes configurable decks and layouts, system
+and media cards, and a Recent or Favourites Apps rail that can also run outside
+the dashboard workspace. PoeDeploy fetches the latest commit on PoeDeck’s
+`main` branch once per run and uses it for dependency planning and installation.
 
-See PoeDeck's [installation and manual migration guide](https://github.com/cyberpoe-uk/PoeDeck#readme)
+See the [PoeDeck README](https://github.com/cyberpoe-uk/PoeDeck#readme)
 and [feature guide](https://github.com/cyberpoe-uk/PoeDeck/blob/main/FEATURES.md).
 When PoeDeck installs successfully, PoeDeploy disables and removes the managed
 legacy PoeDash installation. Its settings, state and cache are archived under
@@ -229,7 +225,6 @@ and runs their supported installation path.
 
 | Application/component | Purpose |
 | --- | --- |
-| PoeDeck | Workspace dashboard, media, calendar, power and package search |
 | Firefox | Web browser |
 | LocalSend | Local-network file sharing |
 | VLC | Media player with the selected plugin bundle |
@@ -270,9 +265,8 @@ bootloader has been physically validated. Hardware-only limitations are called
 out in the relevant guides. Bug reports with the version, selected stage and
 sanitized logs help improve the project.
 
-The screenshots show real installer menus, package results and this development
-PC’s dashboard, with private fields hidden. They are interface references, not promises that another
-machine has the same packages, battery, playback state or appearance.
+The screenshots show PoeDeploy running on the development Arch machine.
+The progress screenshot uses the read-only interface preview.
 
 ```bash
 python3 -m unittest discover -s tests -v
