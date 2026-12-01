@@ -1,5 +1,6 @@
 """Deploy the reviewed ML4W desktop subset, with rollback and per-user tools."""
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -178,14 +179,16 @@ def stage_gtk_settings(desktop, config):
             else:
                 text = re.sub(r'(?m)^\[Settings\][ \t]*$',
                               '[Settings]\ngtk-cursor-theme-name=Bibata-Modern-Ice', text, count=1)
-        if PAPIRUS_DARK.is_file():
+        kora_ready = os.environ.get('POEDEPLOY_KORA_READY') == 'true'
+        default_icons = 'kora' if kora_ready else 'Papirus-Dark' if PAPIRUS_DARK.is_file() else None
+        if default_icons:
             icon_setting = r'(?m)^[ \t]*gtk-icon-theme-name[ \t]*=[ \t]*([^\n]*)$'
             icon = re.search(icon_setting, text)
             if icon is None:
                 text = re.sub(r'(?m)^\[Settings\][ \t]*$',
-                              '[Settings]\ngtk-icon-theme-name=Papirus-Dark', text, count=1)
-            elif icon[1].strip() == 'Adwaita+Flat-Remix-Blue':
-                text = re.sub(icon_setting, 'gtk-icon-theme-name=Papirus-Dark', text, count=1)
+                              f'[Settings]\ngtk-icon-theme-name={default_icons}', text, count=1)
+            elif icon[1].strip() == 'Adwaita+Flat-Remix-Blue' or (kora_ready and icon[1].strip() == 'Adwaita'):
+                text = re.sub(icon_setting, f'gtk-icon-theme-name={default_icons}', text, count=1)
         output.write_text(text)
         staged.append(name)
     return tuple(staged)

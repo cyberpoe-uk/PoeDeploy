@@ -3025,6 +3025,9 @@ install_ml4w() {
             warning "Continuing with the rest of the Arch setup."
             ML4W_ACTION="installation failed"
         else
+            if ! python3 "$SCRIPT_DIR/installer/kora-icons.py" --gtk-default; then
+                warning "Kora could not be set as the default ML4W icon theme."
+            fi
             success "ML4W installer finished."
             ML4W_ACTION="installed successfully"
         fi

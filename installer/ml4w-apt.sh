@@ -63,7 +63,7 @@ poedeploy_ml4w_apt_install_packages() {
 poedeploy_ml4w_apt_selected_packages() {
     local theme_package
     printf '%s\n' "$@"
-    for theme_package in unzip bibata-cursor-theme papirus-icon-theme adwaita-icon-theme-legacy arc-theme; do
+    for theme_package in unzip bibata-cursor-theme breeze-icon-theme papirus-icon-theme adwaita-icon-theme-legacy arc-theme; do
         if poedeploy_apt_packages_available "$theme_package" >/dev/null 2>&1; then
             printf '%s\n' "$theme_package"
         fi
@@ -183,8 +183,12 @@ poedeploy_deploy_ml4w_apt() (
         info 'Walker release binaries or their runtime libraries are unavailable. ML4W will use Rofi.'
     fi
 
+    local kora_ready=false
+    if /usr/bin/python3 "$SCRIPT_DIR/installer/kora-icons.py"; then
+        kora_ready=true
+    fi
     ui_set_operation 'Backing up and applying ML4W desktop configuration'
-    /usr/bin/python3 "$SCRIPT_DIR/installer/ml4w-apt.py" "$workspace/ml4w.tar.gz" "$tools" "$tag" "$commit" "$walker_ready" || return 1
+    POEDEPLOY_KORA_READY="$kora_ready" /usr/bin/python3 "$SCRIPT_DIR/installer/ml4w-apt.py" "$workspace/ml4w.tar.gz" "$tools" "$tag" "$commit" "$walker_ready" || return 1
     local dashboard_root="${XDG_CONFIG_HOME:-$HOME/.config}/poedeck"
     if [[ -f "$dashboard_root/scripts/dashboard-control.py" && -f "$dashboard_root/scripts/start.sh" ]]; then
         /usr/bin/python3 "$dashboard_root/scripts/dashboard-control.py" \

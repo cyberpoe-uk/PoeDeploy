@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tarfile
 import tempfile
 import unittest
@@ -206,6 +207,32 @@ class ML4WAptTests(unittest.TestCase):
         self.assertIn('gtk-icon-theme-name=Papirus-Dark', gtk3)
         self.assertIn('gtk-theme-name=MyWidgets', gtk3)
         self.assertIn('gtk-icon-theme-name=MyIcons', gtk4)
+
+    def test_gtk_defaults_to_kora_when_installed(self):
+        desktop = self.root / 'desktop'
+        desktop.mkdir()
+        gtk = self.config / 'gtk-3.0'
+        gtk.mkdir()
+        (gtk / 'settings.ini').write_text('[Settings]\ngtk-icon-theme-name=Adwaita+Flat-Remix-Blue\n')
+        with patch.dict(os.environ, {'POEDEPLOY_KORA_READY': 'true'}):
+            ML4W.stage_gtk_settings(desktop, self.config)
+        for version in ('gtk-3.0', 'gtk-4.0'):
+            self.assertIn('gtk-icon-theme-name=kora', (desktop / version / 'settings.ini').read_text())
+
+    def test_kora_helper_reuses_installed_theme_and_keeps_custom_icons(self):
+        data = self.root / 'data'
+        theme = data / 'icons/kora/index.theme'
+        theme.parent.mkdir(parents=True)
+        theme.touch()
+        gtk = self.config / 'gtk-4.0'
+        gtk.mkdir()
+        custom = gtk / 'settings.ini'
+        custom.write_text('[Settings]\ngtk-icon-theme-name=MyIcons\n')
+        command = [sys.executable, str(ROOT / 'installer/kora-icons.py'), '--gtk-default']
+        subprocess.run(command, check=True, env={**os.environ, 'XDG_CONFIG_HOME': str(self.config),
+                                                'XDG_DATA_HOME': str(data)})
+        self.assertIn('gtk-icon-theme-name=kora', (self.config / 'gtk-3.0/settings.ini').read_text())
+        self.assertIn('gtk-icon-theme-name=MyIcons', custom.read_text())
 
     def test_kitty_adds_style_without_replacing_existing_configuration(self):
         desktop = self.root / 'kitty-fixture'

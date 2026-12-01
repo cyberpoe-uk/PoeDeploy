@@ -7,6 +7,10 @@ install_poedeck_from_repository() (
         trap poedeck_checkout_cleanup EXIT
     fi
     poedeck_install_latest "$@" || return $?
+    if [[ " $* " != *' --dry-run '* ]]; then
+        python3 "$SCRIPT_DIR/installer/kora-icons.py" ||
+            warning 'Kora could not be installed. PoeDeck will use the current desktop icons.'
+    fi
     if [[ " $* " != *' --dry-run '* && -d "${XDG_CONFIG_HOME:-$HOME/.config}/poedash" ]]; then
         python3 "$SCRIPT_DIR/installer/retire-poedash.py"
     fi

@@ -148,6 +148,8 @@ filesystem. Configure and test your snapshot policy before relying on it.
 ### ML4W desktop
 
 Runs the ML4W Hyprland desktop installation with visible interactive output.
+PoeDeploy installs Kora as the default GTK icon theme on Arch and supported APT
+setups. Existing custom GTK icon themes are preserved.
 Desktop and dotfile changes should be reviewed on an existing customised system.
 
 ### SDDM login screen
