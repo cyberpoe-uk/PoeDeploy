@@ -41,13 +41,13 @@ the Huawei audio workaround unless the exact supported hardware is detected.
 
 ## Distribution compatibility
 
-- **Arch** — Pacman setup, optional AUR apps, ML4W, desktop integration, and
+- **Arch** - Pacman setup, optional AUR apps, ML4W, desktop integration, and
   supported boot and hardware workflows.
-- **Debian, Kali, and Ubuntu** — The APT preview uses the same planning screens,
+- **Debian, Kali, and Ubuntu** - The APT preview uses the same planning screens,
   progress, and log. PoeDeploy checks package candidates and simulates selected
   transactions before applying them. Available sections depend on your
   distribution and enabled repositories.
-- **Desktop** — PoeDeck is available on both package backends. PoeDeploy offers
+- **Desktop** - PoeDeck is available on both package backends. PoeDeploy offers
   the ML4W desktop preview on compatible Debian and Kali setups. Arch-specific
   boot workflows stay on Arch.
 
