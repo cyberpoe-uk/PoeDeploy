@@ -49,10 +49,19 @@ pacman() {
     printf '%s\n' "$*" >> "$CALLS"
     [[ "$1" == --dbpath && "$2" == /tmp/poedeploy-repos-* ]] || return 99
     case " $* " in
-        *" -Sy "*) [[ "$MODE" != refresh_failed && $(stat -c '%a' "$2") == 755 ]] ;;
+        *" -Sy "*)
+            [[ "$MODE" != refresh_failed && $(stat -c '%a' "$2") == 755 ]] || return 1
+            mkdir "$2/local" "$2/sync"
+            touch "$2/local/ALPM_DB_VERSION"
+            ;;
         *" -Sl "*) [[ "$MODE" != no_index ]] ;;
         *" -Si "*) [[ "$MODE" != missing ]] ;;
-        *" -Sp "*) [[ "$MODE" != unresolved ]] ;;
+        *" -Sp "*)
+            [[ "$MODE" != unresolved &&
+               "$(readlink "$2/local")" == /var/lib/pacman/local &&
+               "$(readlink "$2/sync")" == "${2%/transaction}/sync" &&
+               -f "${2%/transaction}/local/ALPM_DB_VERSION" ]]
+            ;;
         *) return 99 ;;
     esac
 }

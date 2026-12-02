@@ -74,7 +74,6 @@ SELECTED_PACKAGES=()
 
 SELECTED_APPS=()
 
-POEDECK_NAME="PoeDeck"
 
 ML4W_ENABLED=false
 
@@ -95,7 +94,8 @@ RUN_MODE="full"
 ARCH_BASE_PACKAGES=(git curl wget jq zip unzip less iproute2 iputils bind openssh
     openbsd-netcat traceroute mtr tcpdump ethtool rsync nfs-utils cifs-utils
     smbclient whois nano pciutils procps-ng psmisc xdg-utils)
-SETUP_MODULE_IDS=(update yay base gpu network plymouth uki timeshift ml4w sddm fingerprint applications browser shares tailscale secure_boot matebook_audio poedeck)
+ARCH_SETUP_MODULE_IDS=(update yay base gpu network plymouth uki timeshift ml4w sddm fingerprint applications browser shares tailscale secure_boot matebook_audio poedeck)
+SETUP_MODULE_IDS=("${ARCH_SETUP_MODULE_IDS[@]}")
 SECTION_MENU_IDS=("${SETUP_MODULE_IDS[@]}")
 declare -A SETUP_MODULE_LABELS=(
     [update]="System update"
@@ -309,20 +309,49 @@ trap 'unexpected_error "$?" "$LINENO"' ERR
 
 show_header() {
     initialise_ui
-    printf '\n%s' "$BLUE"
-    if ((UI_WIDTH >= 54)); then
-        printf '%s\n' \
-            '    ____             ____             __' \
-            '   / __ \____  ___  / __ \___  ____  / /___  __  __' \
-            '  / /_/ / __ \/ _ \/ / / / _ \/ __ \/ / __ \/ / / /' \
-            ' / ____/ /_/ /  __/ /_/ /  __/ /_/ / / /_/ / /_/ /' \
-            '/_/    \____/\___/_____/\___/ .___/_/\____/\__, /' \
-            '                         /_/            /____/'
+    printf '\n'
+    if ((UI_WIDTH >= 74)); then
+        local blue='' white='' gold='' row
+        local -a gradient=('' '' '' '' '')
+        if [[ -n "$NC" ]]; then
+            blue=$'\033[38;5;39m'
+            white=$'\033[97m'
+            gold=$'\033[38;5;220m'
+            gradient=($'\033[38;5;81m' $'\033[38;5;75m' $'\033[38;5;39m' $'\033[38;5;33m' $'\033[38;5;27m')
+        fi
+        local -a icon=(
+            "${blue}╭─────────────╮"
+            "${blue}│ ${white}● ● ●${blue}       │"
+            "${blue}├─────────────┤"
+            "${blue}│ ${white}╭─╮   ❯_${blue}    │"
+            "${blue}│ ${white}│${gold}▾${white}│${blue}    ╭──╮  "
+            "${blue}╰─${white}╰─╯${blue}────┤▰ │  "
+            "  ${gold}▀ ▀${blue}     ╰──╯ "
+        )
+        local -a poe=(
+            '████   ▄█▄  █████'
+            '█   █ █   █ █    '
+            '████  █   █ ████ '
+            '█     █   █ █    '
+            '█      ▀█▀  █████'
+        )
+        local -a deploy=(
+            '████  █████ ████  █      ▄█▄  █   █'
+            '█   █ █     █   █ █     █   █  █ █ '
+            '█   █ ████  ████  █     █   █   █  '
+            '█   █ █     █     █     █   █   █  '
+            '████  █████ █     █████  ▀█▀    █  '
+        )
+        printf '  %s%s\n' "${icon[0]}" "$NC"
+        for ((row=0; row<5; row++)); do
+            printf '  %s  %s%s  %s%s%s\n' "${icon[row+1]}" "$white" "${poe[row]}" "${gradient[row]}" "${deploy[row]}" "$NC"
+        done
+        printf '  %s%s\n' "${icon[6]}" "$NC"
     else
-        printf 'PoeDeploy\n'
+        printf '%sPoeDeploy%s\n' "$BLUE" "$NC"
     fi
-    printf '%s\nVersion: %s\n' "$NC" "$SCRIPT_VERSION"
-    printf '%b%s setup and configuration%b\n' "$UI_DIM" "${POE_OS_NAME:-Arch Linux}" "$NC"
+    printf '\nVersion: %s\n' "$SCRIPT_VERSION"
+    printf '%s%s setup and configuration%s\n' "$UI_DIM" "${POE_OS_NAME:-Arch Linux}" "$NC"
     ui_rule
     printf '\n'
 }
@@ -3231,9 +3260,7 @@ poedeploy_arch_menu_status() {
     systemctl is-enabled --quiet NetworkManager.service 2>/dev/null &&
         systemctl is-active --quiet NetworkManager.service 2>/dev/null &&
         SECTION_STATUS[network]=present
-    if ! matebook_audio_product_matches || ! matebook_audio_subsystem_matches; then
-        SECTION_STATUS[matebook_audio]=unavailable
-    fi
+    mapfile -t SECTION_MENU_IDS < <(section_menu_ids_for_hardware "${ARCH_SETUP_MODULE_IDS[@]}")
     for app in "${!APPLICATIONS[@]}"; do
         case "${APPLICATIONS[$app]}" in
             @blackarch)
@@ -3413,7 +3440,7 @@ install_selected_applications() {
         case "$package" in
             @poedeck)
                 install_bundled_dashboard_application PoeDeck poedeck \
-                    --non-interactive --name "$POEDECK_NAME"
+                    --non-interactive
                 continue
                 ;;
             @blackarch|@security-tools|@burp)
@@ -4449,7 +4476,7 @@ run_setup_module() {
             wait_for_pacman_lock
             poedeploy_poedeck_flags
             install_bundled_dashboard_application PoeDeck poedeck --non-interactive \
-                --name "$POEDECK_NAME" "${POEDECK_FLAGS[@]}"
+                "${POEDECK_FLAGS[@]}"
             ;;
         applications)
             wait_for_pacman_lock
@@ -4466,7 +4493,7 @@ run_setup_module() {
 
 PD_PERSIST_VARIABLES=(
     FAILED_PACKAGES SKIPPED_PACKAGES INSTALLED_PACKAGES SELECTED_PACKAGES SELECTED_APPS
-    POEDECK_NAME ML4W_ENABLED CONFIGURE_ML4W_SDDM DEFAULT_BROWSER_ACTION SECURE_BOOT_ACTION
+    ML4W_ENABLED CONFIGURE_ML4W_SDDM DEFAULT_BROWSER_ACTION SECURE_BOOT_ACTION
     SECURE_BOOT_VERIFY_STATUS SECURE_BOOT_OTHER_FILES_WARNING SECURE_BOOT_AUTOMATIC_ACTION
     BOOT_IMAGE_ACTION VERIFIED_PLYMOUTH_UKIS UKI_ACTION GPU_VENDOR GPU_MODEL BOOTLOADER
     UKI_ENABLED UKI_BOOTED UKI_STATUS UKI_BOOT_ROOT UKI_SPLASH_PATH UKI_CMDLINE_WRITE_ATTEMPTED
@@ -4493,7 +4520,7 @@ pd_save_child_state() {
 setup_module_needs_terminal() {
     # Keep every menu's context and confirmations together. Package-only stages
     # remain on the dashboard; their sudo and external tools use the same handoff.
-    case "$1" in plymouth|uki|ml4w|sddm|sddm_theme|fingerprint|browser|shares|matebook_audio|poedeck_power|secure_boot|nvidia) return 0 ;; *) return 1 ;; esac
+    case "$1" in plymouth|uki|ml4w|sddm|sddm_theme|fingerprint|browser|shares|matebook_audio|poedeck|poedeck_power|secure_boot|nvidia) return 0 ;; *) return 1 ;; esac
 }
 
 run_dashboard_stage() {
@@ -4743,19 +4770,6 @@ main() {
         else
             select_applications
         fi
-    fi
-
-    if [[ "$planning_complete" != true ]] && poedeploy_poedeck_selected; then
-        local requested_name
-        if ! ui_prompt requested_name "Dashboard subtitle [PoeDeck]: "; then
-            requested_name=""
-        fi
-        requested_name=${requested_name:-PoeDeck}
-        if (( ${#requested_name} > 32 )) || [[ "$requested_name" == *$'\n'* || "$requested_name" == *$'\r'* ]]; then
-            warning "Dashboard subtitle must contain 1–32 printable characters. Using PoeDeck."
-            requested_name="PoeDeck"
-        fi
-        POEDECK_NAME="$requested_name"
     fi
 
     if poedeploy_poedeck_selected; then

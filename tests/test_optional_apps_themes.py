@@ -59,7 +59,7 @@ select_applications
 [[ "${SELECTED_PACKAGES[*]}" == '@security-tools' ]]
 ''')
 
-    def test_poedeck_name_is_collected_before_background_installation(self):
+    def test_poedeck_installs_without_requesting_a_subtitle(self):
         self.check(r'''
 ui_nav_choose() {
     case "$1" in
@@ -69,12 +69,11 @@ ui_nav_choose() {
         *) exit 91 ;;
     esac
 }
-ui_nav_prompt() { printf -v "$1" '%s' 'Office Dashboard'; }
+ui_nav_prompt() { exit 92; }
 interactive_plan
-[[ "$POEDECK_NAME" == 'Office Dashboard' ]]
 poedeploy_poedeck_flags() { POEDECK_FLAGS=(--no-integrate); }
 install_bundled_dashboard_application() {
-    [[ "$*" == 'PoeDeck poedeck --non-interactive --name Office Dashboard --no-integrate' ]]
+    [[ "$*" == 'PoeDeck poedeck --non-interactive --no-integrate' ]]
 }
 run_setup_module poedeck
 ''')

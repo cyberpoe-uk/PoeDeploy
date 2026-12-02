@@ -36,10 +36,21 @@ poedeck_install_latest() {
         return 0
     fi
     printf 'Installing PoeDeck main at %s\n' "$POEDECK_CHECKOUT_COMMIT"
-    if [[ ! -t 0 ]] && { true </dev/tty; } 2>/dev/null; then
-        bash "$POEDECK_CHECKOUT_DIR/install.sh" "$@" </dev/tty
+    local -a command=(bash "$POEDECK_CHECKOUT_DIR/install.sh" "$@")
+    if [[ -t 0 && -t 1 && -n "${POEDEPLOY_LOG:-}" ]] && command -v script >/dev/null; then
+        # Keep the installer on a terminal while recording its output for PoeDeploy.
+        local terminal_command
+        printf -v terminal_command '%q ' "${command[@]}"
+        SHELL=/bin/bash script --quiet --return --flush --append --command "$terminal_command" --log-out "$POEDEPLOY_LOG"
+    elif [[ -t 0 && -t 1 ]]; then
+        "${command[@]}"
+    elif [[ -n "${POEDEPLOY_LOG:-}" ]]; then
+        "${command[@]}" 2>&1 | tee -a -- "$POEDEPLOY_LOG"
+        return "${PIPESTATUS[0]}"
+    elif [[ ! -t 0 ]] && { true </dev/tty; } 2>/dev/null; then
+        "${command[@]}" </dev/tty
     else
-        bash "$POEDECK_CHECKOUT_DIR/install.sh" "$@"
+        "${command[@]}"
     fi
 }
 

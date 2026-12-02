@@ -7,10 +7,6 @@ install_poedeck_from_repository() (
         trap poedeck_checkout_cleanup EXIT
     fi
     poedeck_install_latest "$@" || return $?
-    if [[ " $* " != *' --dry-run '* ]]; then
-        python3 "$SCRIPT_DIR/installer/kora-icons.py" ||
-            warning 'Kora could not be installed. PoeDeck will use the current desktop icons.'
-    fi
     if [[ " $* " != *' --dry-run '* && -d "${XDG_CONFIG_HOME:-$HOME/.config}/poedash" ]]; then
         python3 "$SCRIPT_DIR/installer/retire-poedash.py"
     fi
@@ -40,24 +36,15 @@ poedeploy_poedeck_installed() {
     [[ -x "$HOME/.local/bin/poedeck" && -f "${XDG_CONFIG_HOME:-$HOME/.config}/poedeck/install.json" ]]
 }
 
-install_poedeck_logged() {
-    if [[ -n "${POEDEPLOY_LOG:-}" ]]; then
-        install_poedeck_from_repository "$@" 2>&1 | tee -a -- "$POEDEPLOY_LOG"
-    else
-        install_poedeck_from_repository "$@"
-    fi
-}
-
 install_bundled_dashboard_application() {
     local name="$1"
     shift 2
 
     ui_set_operation "Installing $name"
-    local files_only=false non_interactive=false option status=0
+    local files_only=false option status=0
     for option in "$@"; do
         case "$option" in
             --skip-deps|--skip-packages|--update-dashboard) files_only=true ;;
-            --non-interactive) non_interactive=true ;;
         esac
     done
     if [[ "$files_only" == true ]]; then
@@ -69,15 +56,7 @@ install_bundled_dashboard_application() {
     else
         ensure_command_dependencies python3:python
     fi
-    if [[ "${POE_BACKEND:-pacman}" == apt && "$files_only" == true && "$non_interactive" == true ]]; then
-        if [[ "${PD_UI_ACTIVE:-false}" != true || "${PD_TERMINAL_OWNED:-false}" == true ]]; then
-            install_poedeck_logged "$@" || status=$?
-        else
-            install_poedeck_from_repository "$@" || status=$?
-        fi
-    else
-        ui_run_interactive install_poedeck_logged "$@" || status=$?
-    fi
+    ui_run_interactive install_poedeck_from_repository "$@" || status=$?
     if ((status == 0)); then
         INSTALLED_PACKAGES+=("$name")
         success "$name installed successfully."

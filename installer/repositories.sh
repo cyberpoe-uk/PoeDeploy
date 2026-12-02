@@ -175,13 +175,18 @@ poedeploy_pacman_preflight() (
             { poedeploy_repo_error "Package $package is unavailable in enabled Pacman repositories."; return 1; }
     done
     if (( $# )); then
-        # Read installed dependencies from the live local DB without writing to it.
-        local live_database
+        # Pacman creates a root-owned local DB during refresh. Build the
+        # read-only transaction view separately, using the refreshed indexes.
+        local live_database transaction_db="$temp/transaction"
         live_database=$(pacman-conf DBPath) || return 1
         [[ "$live_database" == /* ]] || return 1
-        rmdir "$temp/local" 2>/dev/null || true
-        ln -s -- "${live_database%/}/local" "$temp/local" || return 1
-        pacman --dbpath "$temp" --logfile /dev/null -Sp --needed --print-format '%n' -- "$@" >/dev/null ||
+        if ! mkdir -- "$transaction_db" ||
+           ! ln -sT -- "$temp/sync" "$transaction_db/sync" ||
+           ! ln -sT -- "${live_database%/}/local" "$transaction_db/local"; then
+            poedeploy_repo_error 'Could not prepare the temporary Pacman transaction database.'
+            return 1
+        fi
+        pacman --dbpath "$transaction_db" --logfile /dev/null -Sp --needed --print-format '%n' -- "$@" >/dev/null ||
             { poedeploy_repo_error 'Pacman cannot resolve the selected repository packages.'; return 1; }
     fi
     printf '%s\n' 'Pacman repository preflight passed. Live sync databases are unchanged.'

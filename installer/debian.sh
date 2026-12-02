@@ -190,7 +190,9 @@ poedeploy_apt_profile() {
         APT_STAGE_PACKAGES[ml4w]=''
         APT_UNAVAILABLE+=('ML4W preview requires Debian or Kali, Hyprland 0.57 or newer, and the default ~/.config location.')
     fi
-    SECTION_MENU_IDS=(base gpu nvidia nvidia_initramfs network ml4w hyprland timeshift zram sddm sddm_theme matebook_audio poedeck poedeck_power applications browser shares update yay plymouth uki fingerprint secure_boot tailscale)
+    mapfile -t SECTION_MENU_IDS < <(section_menu_ids_for_hardware \
+        base gpu nvidia nvidia_initramfs network ml4w hyprland timeshift zram sddm sddm_theme matebook_audio poedeck poedeck_power applications browser shares update yay plymouth uki fingerprint secure_boot tailscale
+    )
     for module in "${SECTION_MENU_IDS[@]}"; do
         SECTION_STATUS[$module]=unavailable
         case "$module" in
@@ -242,11 +244,6 @@ poedeploy_apt_profile() {
             sddm_theme)
                 if ! poedeploy_apt_sddm_theme_ready; then
                     APT_UNAVAILABLE+=('The ML4W login theme requires an installed Qt 6 SDDM greeter.')
-                    continue
-                fi ;;
-            matebook_audio)
-                if ! matebook_audio_product_matches || ! matebook_audio_subsystem_matches; then
-                    APT_UNAVAILABLE+=('MateBook audio requires HKF-WXX with codec subsystem 0x19e53285.')
                     continue
                 fi ;;
             poedeck_power)
@@ -506,16 +503,15 @@ poedeploy_apt_power_backend() {
 }
 
 poedeploy_apt_install_poedeck() {
-    local -a packages name_flags=()
+    local -a packages
     local manifest
     poedeck_prepare_checkout || return 1
     manifest=$(poedeploy_poedeck_apt_packages) || return 1
     mapfile -t packages <<< "$manifest"
     poedeploy_package_install "${packages[@]}" || return 1
     poedeploy_poedeck_flags
-    [[ "$POEDECK_NAME" == PoeDeck ]] || name_flags=(--name "$POEDECK_NAME")
     install_bundled_dashboard_application PoeDeck poedeck --skip-deps --non-interactive \
-        "${name_flags[@]}" "${POEDECK_FLAGS[@]}"
+        "${POEDECK_FLAGS[@]}"
     [[ "${FAILED_PACKAGES[*]}" != *PoeDeck* ]] || return 1
     if [[ " ${POEDECK_FLAGS[*]} " == *' --no-integrate '* ]]; then
         info 'Automatic startup requires Hyprland 0.55+ and a user-owned Lua configuration.'

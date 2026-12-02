@@ -37,7 +37,7 @@ ui_nav_header() {
     # shared header detects colour support and honours NO_COLOR correctly.
     initialise_ui
     printf '\033[H\033[2J'
-    if ((rows >= 24 && cols >= 54)); then
+    if ((rows >= 24 && cols >= 74)); then
         show_header
     fi
     printf '%bPoeDeploy · %s%b\n\n' "${BLUE}${UI_BOLD}" "$title" "$NC"
@@ -56,7 +56,7 @@ ui_nav_choose() {
         extra=0
         [[ -z "$description" ]] || extra=4
         # Reserve the artwork as well as the footer before sizing the list.
-        if ((rows >= 24 && cols >= 54)); then extra=$((extra + 11)); fi
+        if ((rows >= 24 && cols >= 74)); then extra=$((extra + 12)); fi
         limit=$((rows > 12 ? rows - 8 - extra : 4))
         ((limit >= 2)) || limit=2
         ((limit <= 17)) || limit=17
@@ -103,25 +103,16 @@ ui_nav_choose() {
     done
 }
 
-ui_nav_prompt() {
-    local output="$1" prompt="$2" value='' key suffix
-    printf '\n%s\nEsc goes back. Backspace edits, or goes back when the field is empty.\n> ' "$prompt" >/dev/tty
-    while IFS= read -rsn1 key </dev/tty; do
-        case "$key" in
-            '') printf '\n' >/dev/tty; printf -v "$output" '%s' "$value"; return 0 ;;
-            $'\e')
-                if IFS= read -rsn1 -t .05 suffix </dev/tty; then
-                    [[ "$suffix" != '[' ]] || IFS= read -rsn1 -t .05 suffix </dev/tty || :
-                else return 125; fi ;;
-            $'\177'|$'\b')
-                if [[ -z "$value" ]]; then return 126; fi
-                value=${value%?}; printf '\b \b' >/dev/tty ;;
-            $'\003') return 130 ;;
-            *)
-                if [[ "$key" != [[:cntrl:]] ]]; then value+="$key"; printf '%s' "$key" >/dev/tty; fi ;;
-        esac
+section_menu_ids_for_hardware() {
+    local module
+    for module in "$@"; do
+        if [[ "$module" == matebook_audio ]] &&
+           { [[ "${POEDEPLOY_IN_CHROOT:-false}" == true ]] ||
+             ! matebook_audio_product_matches || ! matebook_audio_subsystem_matches; }; then
+            continue
+        fi
+        printf '%s\n' "$module"
     done
-    return 130
 }
 
 section_menu_label() {
@@ -149,7 +140,7 @@ menu_option_selectable() {
 }
 
 interactive_plan() {
-    local screen=welcome previous=sections subtitle_from=sections selection status module label defaults name summary
+    local screen=welcome previous=sections selection status module label defaults summary
     local -a options=() welcome_options=('Choose sections' 'Full setup' 'Exit')
     if [[ "${POE_BACKEND:-pacman}" == apt ]]; then
         welcome_options=('Choose sections' 'Full setup' 'Availability details' 'Exit')
@@ -215,7 +206,7 @@ interactive_plan() {
                 if [[ "${SELECTED_SETUP_MODULES[applications]:-false}" != true ]]; then
                     SELECTED_APPS=(); SELECTED_PACKAGES=()
                     previous=sections
-                    if poedeploy_poedeck_selected; then subtitle_from=$previous; screen=subtitle; else screen=review; fi
+                    screen=review
                     continue
                 fi
                 mapfile -t options < <(application_menu_options)
@@ -233,15 +224,8 @@ interactive_plan() {
                     done
                     APPLICATIONS_ACTION='selected packages processed'
                     previous=applications
-                    if poedeploy_poedeck_selected; then subtitle_from=$previous; screen=subtitle; else screen=review; fi
+                    screen=review
                 else status=$?; [[ "$status" != 130 ]] || return 130; [[ "$RUN_MODE" != full ]] && screen=sections || screen=welcome; fi
-                ;;
-            subtitle)
-                if ui_nav_prompt name "Dashboard subtitle [${POEDECK_NAME:-PoeDeck}]: "; then
-                    name=${name:-${POEDECK_NAME:-PoeDeck}}
-                    (( ${#name} <= 32 )) || continue
-                    POEDECK_NAME=$name; previous=subtitle; screen=review
-                else status=$?; [[ "$status" != 130 ]] || return 130; screen=$subtitle_from; fi
                 ;;
             review)
                 summary="Mode: $RUN_MODE · ${#SELECTED_SETUP_MODULES[@]} setup sections"$'\n'

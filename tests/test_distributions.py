@@ -522,16 +522,22 @@ POE_OS_ID=kali
 [[ $(poedeploy_ml4w_apt_packages) == *" network-manager-applet "* ]]
 ''')
 
-    def test_apt_poedeck_failure_is_logged_without_terminal_handoff(self):
+    def test_apt_poedeck_uses_terminal_handoff_and_logs_installer_failure(self):
         with tempfile.TemporaryDirectory() as tmp:
-            bundle = Path(tmp) / 'installer'
-            bundle.mkdir(parents=True)
-            (bundle / 'poedeck-latest.sh').write_text('echo "PoeDeck: fixture error" >&2\nexit 7\n')
+            (Path(tmp) / 'install.sh').write_text('echo "PoeDeck: fixture error" >&2\nexit 7\n')
             self.shell(r'''
 POE_BACKEND=apt
-install_poedeck_from_repository() { bash "$FIXTURE/installer/poedeck-latest.sh" "$@"; }
+POEDECK_CHECKOUT_DIR="$FIXTURE"
+poedeck_prepare_checkout() {
+    POEDECK_CHECKOUT_DIR="$FIXTURE"
+    POEDECK_CHECKOUT_COMMIT=fixture
+}
 POEDEPLOY_LOG="$FIXTURE/install.log"
-ui_run_interactive() { exit 99; }
+ui_run_interactive() {
+    [[ "$1" == install_poedeck_from_repository ]] || exit 99
+    "$@"
+}
+setup_module_needs_terminal poedeck
 install_bundled_dashboard_application PoeDeck poedeck --skip-deps --non-interactive
 [[ "${FAILED_PACKAGES[*]}" == PoeDeck ]]
 grep -F 'PoeDeck: fixture error' "$POEDEPLOY_LOG"
