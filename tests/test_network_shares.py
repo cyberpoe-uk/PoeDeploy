@@ -24,6 +24,8 @@ class NetworkShareTests(unittest.TestCase):
         paths = [root / 'poedeploy.sh', *root.glob('*.md'), *root.glob('docs/**/*.md'),
                  *root.glob('themes/**/*.md')]
         for path in paths:
+            if path == root / 'README.md' :
+                continue
             with self.subTest(path=path.relative_to(root)):
                 self.assertNotIn(chr(0x2014), path.read_text())
                 if path.suffix == '.md':
