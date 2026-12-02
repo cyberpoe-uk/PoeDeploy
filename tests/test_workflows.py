@@ -1339,11 +1339,12 @@ fi
                 if keys is not None:
                     self.assertTrue(pressed, output)
                 self.assertIn(expected, output)
-                self.assertIn(b'\x1b[38;2;0;79;254m', output)
                 if width == 40:
+                    self.assertIn(b'\x1b[38;2;0;79;254m', output)
                     self.assertIn(b'PoeDeploy', output)
                     self.assertNotIn('╭─────────────╮'.encode(), output)
                 else:
+                    self.assertIn(b'\x1b[38;5;39m', output)
                     self.assertIn('╭─────────────╮'.encode(), output)
 
 
