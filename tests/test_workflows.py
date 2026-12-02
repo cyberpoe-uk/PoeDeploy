@@ -116,7 +116,7 @@ clear() { exit 92; }
 SCRIPT_VERSION=vtest
 show_header
 ''')
-        self.assertIn("/ __ \\____", output)
+        self.assertIn("╭─────────────╮", output)
         self.assertIn("Version: vtest", output)
         self.assertNotIn("\x1b", output)
 
@@ -1342,9 +1342,9 @@ fi
                 self.assertIn(b'\x1b[38;2;0;79;254m', output)
                 if width == 40:
                     self.assertIn(b'PoeDeploy', output)
-                    self.assertNotIn(b'/ __ \\____', output)
+                    self.assertNotIn('╭─────────────╮'.encode(), output)
                 else:
-                    self.assertIn(b'/ __ \\____', output)
+                    self.assertIn('╭─────────────╮'.encode(), output)
 
 
 class InterruptTests(unittest.TestCase):
