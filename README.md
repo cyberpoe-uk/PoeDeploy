@@ -1,7 +1,7 @@
 # PoeDeploy
 
 <p align="center">
-  <img src="assets/poedeploy-logo.png" alt="PoeDeploy" width="480">
+  <img src="assets/poedeploy-logo-new.png" alt="PoeDeploy" width="480">
 </p>
 
 PoeDeploy is an interactive Linux setup tool for Arch, with a Debian-family APT
