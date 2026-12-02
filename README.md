@@ -1,5 +1,3 @@
-# PoeDeploy
-
 <p align="center">
   <img src="assets/poedeploy-logo-new.png" alt="PoeDeploy" width="480">
 </p>
