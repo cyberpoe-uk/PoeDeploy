@@ -202,6 +202,19 @@ def stage_gtk_settings(desktop, config):
     return tuple(staged)
 
 
+def stage_gtk2_font(desktop, home):
+    current = home / '.gtkrc-2.0'
+    if current.is_symlink() or (current.exists() and not current.is_file()):
+        return False
+    text = current.read_text() if current.is_file() else ''
+    assignment = f'gtk-font-name="{GTK_FONT}"'
+    text, count = re.subn(r'(?m)^[ \t]*gtk-font-name[ \t]*=.*$', assignment, text)
+    if not count:
+        text = (text.rstrip('\n') + '\n' if text else '') + assignment + '\n'
+    (desktop / current.name).write_text(text)
+    return True
+
+
 def stage_terminal_art(desktop, bashrc):
     fetch = desktop / 'fastfetch/config.jsonc'
     if not fetch.is_file():
@@ -291,6 +304,8 @@ def deploy(archive, tools, home, release, commit, walker_ready=False):
         if stage_settings_profile(desktop, config):
             paths += (SETTINGS_DIR,)
         targets = {name: config / name for name in paths}
+        if stage_gtk2_font(desktop, home):
+            targets['.gtkrc-2.0'] = home / '.gtkrc-2.0'
         bashrc = home / '.bashrc'
         if stage_terminal_art(desktop, bashrc):
             targets[bashrc.name] = bashrc
@@ -352,9 +367,28 @@ def deploy(archive, tools, home, release, commit, walker_ready=False):
     print(f'Previous desktop configuration: {backup}')
 
 
+def apply_session_font():
+    if not os.environ.get('DBUS_SESSION_BUS_ADDRESS'):
+        return
+    commands = (
+        ['gsettings', 'set', 'org.gnome.desktop.interface', 'font-name', GTK_FONT],
+        ['xfconf-query', '--channel', 'xsettings', '--property', '/Gtk/FontName',
+         '--create', '--type', 'string', '--set', GTK_FONT],
+    )
+    for command in commands:
+        if shutil.which(command[0]):
+            try:
+                subprocess.run(command, check=True, timeout=5)
+            except (OSError, subprocess.SubprocessError) as error:
+                print(f'Could not apply the desktop font through {command[0]}: {error}', file=sys.stderr)
+
+
 if __name__ == '__main__':
     if sys.argv[1] == '--profile':
         print(stable_tag(Path(sys.argv[2])))
+    elif sys.argv[1] == '--apply-session-font':
+        apply_session_font()
     else:
         deploy(Path(sys.argv[1]), Path(sys.argv[2]), Path.home(), sys.argv[3], sys.argv[4],
                len(sys.argv) > 5 and sys.argv[5] == 'true')
+        apply_session_font()

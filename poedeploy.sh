@@ -3057,6 +3057,7 @@ install_ml4w() {
             if ! python3 "$SCRIPT_DIR/installer/kora-icons.py" --gtk-default; then
                 warning "Kora could not be set as the default ML4W icon theme."
             fi
+            python3 "$SCRIPT_DIR/installer/ml4w-apt.py" --apply-session-font
             success "ML4W installer finished."
             ML4W_ACTION="installed successfully"
         fi

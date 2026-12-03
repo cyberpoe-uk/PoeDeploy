@@ -68,6 +68,8 @@ class ML4WAptTests(unittest.TestCase):
         custom = generated.with_name('custom.lua')
         custom.write_text('hl.config({ cursor = { no_hardware_cursors = 1 } })\n')
         (profile / generated.name).write_text(generated.read_text())
+        gtk2 = self.home / '.gtkrc-2.0'
+        gtk2.write_text('gtk-icon-theme-name="kora"\ngtk-font-name="JetBrains Mono 11"\n')
         data_home = self.home / 'data'
         with patch.dict(os.environ, XDG_DATA_HOME=str(data_home)), patch.object(ML4W.subprocess, 'run') as check:
             ML4W.deploy(self.archive, self.tools, self.home, self.release, self.commit)
@@ -79,6 +81,8 @@ class ML4WAptTests(unittest.TestCase):
         self.assertEqual(sorted(path.name for path in fonts.iterdir()),
                          ['FiraSans-Regular.ttf', 'FiraSans-SemiBold.ttf', 'OFL.txt'])
         check.assert_called_with(['fc-cache', '-f', str(fonts)], check=True)
+        self.assertEqual(gtk2.read_text(),
+                         'gtk-icon-theme-name="kora"\ngtk-font-name="Fira Sans Semi-Bold 11"\n')
         self.assertEqual((hyprmod / 'active_profile').read_text(), 'main\n')
         self.assertEqual((hyprmod / 'projection_preset').read_text(), 'external\n')
         self.assertEqual(json.loads((profile / 'meta.json').read_text()), {'name': 'Main'})
