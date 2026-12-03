@@ -48,6 +48,10 @@ class ML4WAptTests(unittest.TestCase):
         profile = upstream / ML4W.SETTINGS_DIR / ML4W.SETTINGS_PROFILE
         profile.parent.mkdir(parents=True)
         profile.write_text('[{"group": "Waybar", "settings": []}]\n')
+        fonts = self.root / source_root / ML4W.FIRA_SANS
+        fonts.mkdir(parents=True)
+        for name in ('FiraSans-Regular.ttf', 'FiraSans-SemiBold.ttf', 'OFL.txt'):
+            (fonts / name).write_text(name)
         self.archive = self.root / 'ml4w.tar.gz'
         with tarfile.open(self.archive, 'w:gz') as target:
             target.add(self.root / source_root, arcname=source_root)
@@ -64,13 +68,17 @@ class ML4WAptTests(unittest.TestCase):
         custom = generated.with_name('custom.lua')
         custom.write_text('hl.config({ cursor = { no_hardware_cursors = 1 } })\n')
         (profile / generated.name).write_text(generated.read_text())
-        with patch.object(ML4W.subprocess, 'run') as check:
+        data_home = self.home / 'data'
+        with patch.dict(os.environ, XDG_DATA_HOME=str(data_home)), patch.object(ML4W.subprocess, 'run') as check:
             ML4W.deploy(self.archive, self.tools, self.home, self.release, self.commit)
         self.assertIn('-- upstream lua', self.lua.read_text())
         self.assertIn('dofile("dashboard.lua")', self.lua.read_text())
         self.assertEqual((self.config / 'ml4w/settings/launcher').read_text(), 'rofi\n')
         self.assertTrue((self.config / 'ml4w/poedeploy-bin/awww').is_file())
-        check.assert_called_once()
+        fonts = data_home / 'fonts/poedeploy-ml4w-fira-sans'
+        self.assertEqual(sorted(path.name for path in fonts.iterdir()),
+                         ['FiraSans-Regular.ttf', 'FiraSans-SemiBold.ttf', 'OFL.txt'])
+        check.assert_called_with(['fc-cache', '-f', str(fonts)], check=True)
         self.assertEqual((hyprmod / 'active_profile').read_text(), 'main\n')
         self.assertEqual((hyprmod / 'projection_preset').read_text(), 'external\n')
         self.assertEqual(json.loads((profile / 'meta.json').read_text()), {'name': 'Main'})
@@ -163,14 +171,17 @@ class ML4WAptTests(unittest.TestCase):
         desktop.mkdir()
         gtk = self.config / 'gtk-3.0'
         gtk.mkdir()
-        (gtk / 'settings.ini').write_text('[Settings]\ngtk-cursor-theme-name=Adwaita\n')
+        (gtk / 'settings.ini').write_text(
+            '[Settings]\ngtk-cursor-theme-name=Adwaita\ngtk-font-name=JetBrains Mono 11\n')
         cursor = self.root / 'left_ptr'
         cursor.touch()
         with patch.object(ML4W, 'BIBATA_CURSOR', cursor):
             ML4W.stage_gtk_settings(desktop, self.config)
         for version in ('3.0', '4.0'):
-            self.assertIn('gtk-cursor-theme-name=Bibata-Modern-Ice',
-                          (desktop / f'gtk-{version}/settings.ini').read_text())
+            settings = (desktop / f'gtk-{version}/settings.ini').read_text()
+            self.assertIn('gtk-cursor-theme-name=Bibata-Modern-Ice', settings)
+            self.assertIn('gtk-font-name=Fira Sans Semi-Bold 11', settings)
+            self.assertNotIn('JetBrains Mono', settings)
         self.assertIn('Adwaita', (gtk / 'settings.ini').read_text())
 
     def test_gtk_keeps_kali_symlinks_over_conflicting_upstream_files(self):

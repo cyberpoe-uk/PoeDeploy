@@ -16,6 +16,8 @@ SETTINGS_PROFILE = Path('com.ml4w.dotfiles/settings.json')
 TOOLS = ('matugen', 'awww', 'awww-daemon')
 BIBATA_CURSOR = Path('/usr/share/icons/Bibata-Modern-Ice/cursors/left_ptr')
 PAPIRUS_DARK = Path('/usr/share/icons/Papirus-Dark/index.theme')
+FIRA_SANS = Path('setup/fonts/Fira_Sans')
+GTK_FONT = 'Fira Sans Semi-Bold 11'
 FASTFETCH_HOOK = '''
 # BEGIN POEDEPLOY ML4W FASTFETCH
 if [[ $- == *i* && -t 1 && -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" &&
@@ -172,6 +174,12 @@ def stage_gtk_settings(desktop, config):
             text = re.sub(r'(?m)^\[Settings\][ \t]*$', f'[Settings]\n{key}={default}', text, count=1)
         else:
             text += f'\n[Settings]\n{key}={default}\n'
+        font_setting = r'(?m)^[ \t]*gtk-font-name[ \t]*=.*$'
+        if re.search(font_setting, text):
+            text = re.sub(font_setting, f'gtk-font-name={GTK_FONT}', text)
+        else:
+            text = re.sub(r'(?m)^\[Settings\][ \t]*$',
+                          f'[Settings]\ngtk-font-name={GTK_FONT}', text, count=1)
         if BIBATA_CURSOR.is_file():
             cursor_setting = r'(?m)^[ \t]*gtk-cursor-theme-name[ \t]*=.*$'
             if re.search(cursor_setting, text):
@@ -233,6 +241,23 @@ def stage_settings_profile(desktop, config):
     return True
 
 
+def install_fira_sans(source, home):
+    data_home = Path(os.environ.get('XDG_DATA_HOME') or home / '.local/share')
+    destination = data_home / 'fonts/poedeploy-ml4w-fira-sans'
+    fonts = sorted(source.glob('FiraSans-*.ttf'))
+    license_file = source / 'OFL.txt'
+    if source / 'FiraSans-SemiBold.ttf' not in fonts or not license_file.is_file():
+        raise RuntimeError('The ML4W archive is missing Fira Sans Semi-Bold or its license.')
+    destination.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix='.staging-', dir=destination) as staging:
+        for file in (*fonts, license_file):
+            staged = Path(staging) / file.name
+            shutil.copyfile(file, staged)
+            staged.chmod(0o644)
+            staged.replace(destination / file.name)
+    subprocess.run(['fc-cache', '-f', str(destination)], check=True)
+
+
 def deploy(archive, tools, home, release, commit, walker_ready=False):
     config = home / '.config'
     config.mkdir(exist_ok=True)
@@ -241,12 +266,22 @@ def deploy(archive, tools, home, release, commit, walker_ready=False):
     backup = Path(tempfile.mkdtemp(prefix='backup-', dir=profile))
     with tempfile.TemporaryDirectory(prefix='staging-', dir=profile) as staging_path:
         staging = Path(staging_path)
-        prefix = f'dotfiles-{commit}/dotfiles/.config/'
+        archive_root = f'dotfiles-{commit}'
+        prefix = f'{archive_root}/dotfiles/.config/'
+        font_prefix = f'{archive_root}/{FIRA_SANS}/'
         with tarfile.open(archive, 'r:gz') as source:
             members = [m for m in source.getmembers()
                        if m.name.startswith(prefix) and m.name[len(prefix):].split('/')[0] in (*DESKTOP, SETTINGS_DIR, 'kitty', 'gtk-3.0', 'gtk-4.0', 'fastfetch')]
             if any(not (m.isdir() or m.isfile()) for m in members):
                 raise RuntimeError('Unexpected archive link or special file in ML4W configuration.')
+            for member in source.getmembers():
+                if not member.name.startswith(font_prefix):
+                    continue
+                name = member.name[len(font_prefix):]
+                if re.fullmatch(r'FiraSans-[A-Za-z]+\.ttf|OFL\.txt', name):
+                    if not member.isfile():
+                        raise RuntimeError('Unexpected archive link or special file in ML4W Fira Sans fonts.')
+                    members.append(member)
             source.extractall(staging, members=members, filter='data')
         desktop = staging / prefix
         if not all((desktop / name).is_dir() for name in DESKTOP):
@@ -297,6 +332,7 @@ def deploy(archive, tools, home, release, commit, walker_ready=False):
             staged_custom.unlink(missing_ok=True)
             shutil.copy2(custom, staged_custom, follow_symlinks=False)
 
+        install_fira_sans(staging / archive_root / FIRA_SANS, home)
         moved = []
         activated = []
         try:
