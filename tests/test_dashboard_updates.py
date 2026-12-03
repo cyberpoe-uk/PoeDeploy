@@ -78,6 +78,27 @@ INSTALLER
                 branch = git_args[git_args.index('--branch') + 1]
                 self.assertEqual(branch, 'v9.9.9')
 
+    def test_arch_preview_uses_the_tagged_archive_without_git_or_sudo(self):
+        self.command('curl', r"""
+case "$*" in
+    *'https://github.com/cyberpoe-uk/PoeDeploy/releases/latest')
+        printf '%s' 'https://github.com/cyberpoe-uk/PoeDeploy/releases/tag/v9.9.9' ;;
+    *'/refs/tags/v9.9.9 '*) touch "${@: -1}" ;;
+    *) exit 96 ;;
+esac
+""")
+        self.command('tar', r"""
+destination="$4"
+printf 'v9.9.9\n' > "$destination/VERSION"
+cat > "$destination/poedeploy.sh" <<'INSTALLER'
+printf '%s\n' "$@" > "$RECORD"
+INSTALLER
+""")
+        result = self.run_script(ROOT / 'poedeploy-latest', '--preview')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(self.git_record.exists())
+        self.assertEqual(self.record.read_text().strip(), '--preview')
+
     def test_mismatched_release_does_not_launch_setup(self):
         self.env['FIXTURE_RELEASE_VERSION'] = 'v9.9.8'
         result = self.run_script(ROOT / 'poedeploy-latest')

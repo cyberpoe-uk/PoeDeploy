@@ -658,7 +658,7 @@ tar() {
 sudo() { exit 92; }
 git() { exit 93; }
 trap cleanup EXIT
-launch_apt_release --plan
+launch_archive_release apt --plan
 ''', TMPDIR=tmp)
         self.assertIn("tagged archive downloaded", output)
         self.assertIn("launched --plan", output)

@@ -87,12 +87,17 @@ launch_release() {
     success "PoeDeploy v${version#v} setup finished."
 }
 
-# APT can download the release archive without installing Git first.
-launch_apt_release() {
-    local prerequisite source_dir tag
-    for prerequisite in curl tar apt-get apt-cache dpkg-query; do
+# APT setup and the read-only preview can download the archive without Git.
+launch_archive_release() {
+    local backend="$1" prerequisite source_dir tag
+    shift
+    local -a prerequisites=(curl tar)
+    if [[ "$backend" == apt ]]; then
+        prerequisites+=(apt-get apt-cache dpkg-query)
+    fi
+    for prerequisite in "${prerequisites[@]}"; do
         command -v "$prerequisite" >/dev/null ||
-            die "$prerequisite is required for PoeDeploy on APT. https://github.com/cyberpoe-uk/PoeDeploy/issues"
+            die "$prerequisite is required to download and run PoeDeploy. https://github.com/cyberpoe-uk/PoeDeploy/issues"
     done
     tag=$(latest_release_tag) || die "Could not resolve the latest stable PoeDeploy release."
     TEMP_DIR=$(mktemp -d -t poedeploy-installer-XXXXXX)
@@ -104,7 +109,7 @@ launch_apt_release() {
         "https://codeload.github.com/cyberpoe-uk/PoeDeploy/tar.gz/refs/tags/$tag" \
         --output "$TEMP_DIR/source.tar.gz" || die "Could not download PoeDeploy $tag."
     tar -xzf "$TEMP_DIR/source.tar.gz" -C "$source_dir" --strip-components=1 --no-same-owner || die "Could not extract PoeDeploy $tag."
-    launch_release "$source_dir" "$tag" apt "$@"
+    launch_release "$source_dir" "$tag" "$backend" "$@"
 }
 
 main() {
@@ -125,17 +130,16 @@ main() {
     if [[ "${1:-}" == --install-dashboard && "${2:-}" != poedeck ]]; then
         die '--install-dashboard requires poedeck.'
     fi
-    if [[ "$backend" == apt ]]; then
-        case "${1:-}" in
-            --plan|--preview|--help) launch_apt_release "$@"; return $? ;;
-        esac
+    if [[ "${1:-}" == --preview || ( "$backend" == apt && "${1:-}" =~ ^(--plan|--help)$ ) ]]; then
+        launch_archive_release "$backend" "$@"
+        return $?
     fi
 
     [[ $EUID != 0 ]] || die "Run this bootstrapper as a regular user. PoeDeploy will request sudo when needed."
     command -v sudo >/dev/null || die "sudo is required to install PoeDeploy dependencies."
 
     if [[ "$backend" == apt ]]; then
-        launch_apt_release "$@"
+        launch_archive_release "$backend" "$@"
         return $?
     fi
 
