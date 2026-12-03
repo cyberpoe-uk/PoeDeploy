@@ -19,8 +19,8 @@ step needs it.
 bash <(curl -fsSL https://cyberpoe.uk/poedeploy-latest)
 ```
 
-The launcher selects the latest stable tag on Arch and the current APT preview
-from the repository on Debian, Kali, and Ubuntu.
+The launcher selects the same latest published stable tag on Arch, Debian,
+Kali and Ubuntu. On APT it downloads the tagged archive without installing Git.
 
 <p align="center">
   <img src="assets/screenshots/installer-welcome.png" alt="PoeDeploy welcome menu with Choose sections and Full setup" width="850">
@@ -85,7 +85,7 @@ appears only for matching hardware. [MateBook audio guide](docs/matebook-audio.m
 | System | What to expect |
 | --- | --- |
 | **Arch Linux** | Stable path through Pacman, with optional AUR apps and Arch-specific boot stages. |
-| **Debian, Kali, and Ubuntu** | APT preview. PoeDeploy checks package availability and simulates transactions before applying them. Supported sections depend on the distribution and repositories. |
+| **Debian, Kali, and Ubuntu** | APT setup. PoeDeploy checks package availability and simulates transactions before applying them. Supported sections depend on the distribution and repositories. |
 | **Hyprland** | Desktop integrations depend on the installed Hyprland version and configuration. The managed ML4W APT desktop preview targets supported Debian and Kali setups. |
 
 See the [distribution compatibility matrix](docs/distribution-compatibility.md)

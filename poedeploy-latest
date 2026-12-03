@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 
-# Arch stable setup and APT development preview.
+# Tagged PoeDeploy releases for Pacman and APT systems.
 
 set -Eeuo pipefail
 
@@ -57,35 +57,61 @@ ensure_git_dependency() {
     sudo pacman -S --needed --noconfirm git || die "Git installation failed. https://github.com/cyberpoe-uk/PoeDeploy/issues"
 }
 
-# Track main for the APT preview until it is part of a stable tag.
-# The archive path needs no package-manager transaction to bootstrap Git.
-launch_apt_preview() {
-    local prerequisite source_dir ref=main
+latest_release_tag() {
+    local release_url tag
+    local release_base='https://github.com/cyberpoe-uk/PoeDeploy/releases'
+    release_url=$(curl --fail --silent --show-error --head --location \
+        --proto '=https' --proto-redir '=https' --connect-timeout 15 --max-time 30 \
+        --output /dev/null --write-out '%{url_effective}' "$release_base/latest") || return 1
+    [[ "$release_url" == "$release_base/tag/"* ]] || return 1
+    tag=${release_url#"$release_base/tag/"}
+    [[ "$tag" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+$ ]] || return 1
+    printf '%s\n' "$tag"
+}
+
+launch_release() {
+    local source_dir="$1" tag="$2" backend="$3" version
+    shift 3
+    [[ -r "$source_dir/VERSION" && -r "$source_dir/poedeploy.sh" ]] ||
+        die "The downloaded PoeDeploy release is missing its version file or setup script."
+    version=$(tr -d '[:space:]' < "$source_dir/VERSION")
+    [[ "${version#v}" == "${tag#v}" ]] ||
+        die "Release verification failed: tag $tag does not match VERSION $version."
+
+    info "Launching PoeDeploy v${version#v}..."
+    if [[ "$backend" == apt && ! -t 0 ]] && (: </dev/tty) 2>/dev/null; then
+        bash "$source_dir/poedeploy.sh" "$@" </dev/tty || return $?
+    else
+        bash "$source_dir/poedeploy.sh" "$@" || return $?
+    fi
+    success "PoeDeploy v${version#v} setup finished."
+}
+
+# APT can download the release archive without installing Git first.
+launch_apt_release() {
+    local prerequisite source_dir tag
     for prerequisite in curl tar apt-get apt-cache dpkg-query; do
         command -v "$prerequisite" >/dev/null ||
-            die "$prerequisite is required for the APT preview. https://github.com/cyberpoe-uk/PoeDeploy/issues"
+            die "$prerequisite is required for PoeDeploy on APT. https://github.com/cyberpoe-uk/PoeDeploy/issues"
     done
+    tag=$(latest_release_tag) || die "Could not resolve the latest stable PoeDeploy release."
     TEMP_DIR=$(mktemp -d -t poedeploy-installer-XXXXXX)
     source_dir=$TEMP_DIR/source
     mkdir "$source_dir"
-    info "Downloading PoeDeploy $ref..."
+    info "Downloading PoeDeploy $tag..."
     curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
         --connect-timeout 15 --max-time 180 --retry 2 \
-        "https://codeload.github.com/cyberpoe-uk/PoeDeploy/tar.gz/refs/heads/$ref" \
-        --output "$TEMP_DIR/source.tar.gz"
-    tar -xzf "$TEMP_DIR/source.tar.gz" -C "$source_dir" --strip-components=1 --no-same-owner
-    if [[ ! -t 0 ]] && (: </dev/tty) 2>/dev/null; then
-        bash "$source_dir/poedeploy.sh" "$@" </dev/tty
-    else
-        bash "$source_dir/poedeploy.sh" "$@"
-    fi
+        "https://codeload.github.com/cyberpoe-uk/PoeDeploy/tar.gz/refs/tags/$tag" \
+        --output "$TEMP_DIR/source.tar.gz" || die "Could not download PoeDeploy $tag."
+    tar -xzf "$TEMP_DIR/source.tar.gz" -C "$source_dir" --strip-components=1 --no-same-owner || die "Could not extract PoeDeploy $tag."
+    launch_release "$source_dir" "$tag" apt "$@"
 }
 
 main() {
     trap cleanup EXIT
 
     info "Starting PoeDeploy setup..."
-    local ID='' PRETTY_NAME='' VERSION_ID='' backend=unsupported os_release=/etc/os-release
+    local ID='' PRETTY_NAME='' VERSION_ID='' backend=unsupported os_release=/etc/os-release tag
     [[ -r "$os_release" ]] || os_release=/usr/lib/os-release
     [[ ! -r "$os_release" ]] || . "$os_release"
     if [[ -f /etc/arch-release || "$ID" == arch ]] && command -v pacman >/dev/null; then
@@ -101,7 +127,7 @@ main() {
     fi
     if [[ "$backend" == apt ]]; then
         case "${1:-}" in
-            --plan|--preview|--help) launch_apt_preview "$@"; return $? ;;
+            --plan|--preview|--help) launch_apt_release "$@"; return $? ;;
         esac
     fi
 
@@ -109,51 +135,25 @@ main() {
     command -v sudo >/dev/null || die "sudo is required to install PoeDeploy dependencies."
 
     if [[ "$backend" == apt ]]; then
-        launch_apt_preview "$@"
+        launch_apt_release "$@"
         return $?
     fi
 
+    command -v curl >/dev/null || die "curl is required to resolve the latest PoeDeploy release."
+    tag=$(latest_release_tag) || die "Could not resolve the latest stable PoeDeploy release."
     ensure_git_dependency || return 0
 
-    if [[ "${1:-}" == --install-dashboard ]]; then
-        TAG=main
-        info "Dashboard source: PoeDeploy main (latest committed changes)."
-    else
-        info "Finding the latest stable PoeDeploy release..."
-
-        if ! REMOTE_TAGS=$(git ls-remote --tags --refs "$REPOSITORY_URL"); then
-            die "Could not read release tags from the PoeDeploy repository."
-        fi
-
-        TAG=$(
-            awk '{sub("refs/tags/", "", $2); print $2}' <<< "$REMOTE_TAGS" |
-                grep -E '^v?[0-9]+\.[0-9]+\.[0-9]+$' |
-                sort -V |
-                tail -n 1
-        ) || true
-
-        [[ -n "$TAG" ]] || die "No stable version tag was found in the PoeDeploy repository."
-
-        info "Latest stable release: ${TAG}"
-    fi
-
     TEMP_DIR=$(mktemp -d -t poedeploy-installer-XXXXXX)
-    info "Downloading PoeDeploy ${TAG} into ${TEMP_DIR}..."
+    info "Downloading PoeDeploy ${tag} into ${TEMP_DIR}..."
 
     git clone \
         --depth=1 \
-        --branch "$TAG" \
+        --branch "$tag" \
         -c advice.detachedHead=false \
         "$REPOSITORY_URL" \
-        "$TEMP_DIR"
+        "$TEMP_DIR" || die "Could not download PoeDeploy $tag."
 
-RELEASE_VERSION=$(tr -d '[:space:]' < "$TEMP_DIR/VERSION")
-[[ -n "$RELEASE_VERSION" ]] || die "The downloaded release has no version number."
-
-info "Launching PoeDeploy v${RELEASE_VERSION#v}..."
-bash "$TEMP_DIR/poedeploy.sh" "$@"
-
-success "PoeDeploy v${RELEASE_VERSION#v} setup finished."
+    launch_release "$TEMP_DIR" "$tag" pacman "$@"
 }
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then

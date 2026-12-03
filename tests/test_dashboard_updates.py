@@ -45,16 +45,16 @@ class PoeDeployBootstrap(FixtureCommands):
         super().setUp()
         self.command('sudo', 'exit 98')
         self.command('pacman', 'exit 98')
+        self.command('curl', r"""
+[[ "$*" == *'https://github.com/cyberpoe-uk/PoeDeploy/releases/latest' ]] || exit 96
+printf '%s' 'https://github.com/cyberpoe-uk/PoeDeploy/releases/tag/v9.9.9'
+""")
         self.command('git', '''
 printf '%s\\n' "$@" >> "$GIT_RECORD"
-if [[ "$1" == ls-remote ]]; then
-    printf 'fixture\\trefs/tags/v9.9.9\\n'
-    exit 0
-fi
 [[ "$1" == clone ]] || exit 97
 destination="${@: -1}"
 mkdir -p "$destination"
-printf 'v9.9.9\\n' > "$destination/VERSION"
+printf '%s\\n' "${FIXTURE_RELEASE_VERSION:-v9.9.9}" > "$destination/VERSION"
 cat > "$destination/poedeploy.sh" <<'INSTALLER'
 #!/usr/bin/env bash
 printf '%s\\n' "$@" > "$RECORD"
@@ -67,7 +67,7 @@ INSTALLER
         self.assertFalse(self.git_record.exists())
         self.assertIn('requires poedeck', result.stderr)
 
-    def test_dashboard_actions_use_main_while_full_setup_uses_stable(self):
+    def test_dashboard_actions_and_full_setup_use_the_same_release(self):
         for slug in ('poedeck', None):
             with self.subTest(slug=slug):
                 self.git_record.unlink(missing_ok=True)
@@ -76,8 +76,14 @@ INSTALLER
                 self.assertEqual(result.returncode, 0, result.stderr)
                 git_args = self.git_record.read_text().splitlines()
                 branch = git_args[git_args.index('--branch') + 1]
-                self.assertEqual(branch, 'main' if slug else 'v9.9.9')
-                self.assertEqual('ls-remote' in git_args, slug is None)
+                self.assertEqual(branch, 'v9.9.9')
+
+    def test_mismatched_release_does_not_launch_setup(self):
+        self.env['FIXTURE_RELEASE_VERSION'] = 'v9.9.8'
+        result = self.run_script(ROOT / 'poedeploy-latest')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('does not match VERSION v9.9.8', result.stderr)
+        self.assertFalse(self.record.exists())
 
 
 if __name__ == '__main__':

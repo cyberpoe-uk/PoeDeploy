@@ -8,7 +8,7 @@ independently of this profile.
 
 | Feature | Arch Linux | Debian | Kali | Ubuntu |
 | --- | --- | --- | --- | --- |
-| Setup UI, log and progress | Existing installer | APT preview | APT preview | APT preview |
+| Setup UI, log and progress | Pacman setup | APT setup | APT setup | APT setup |
 | Base utilities and networking | Pacman | APT candidates | APT candidates | APT candidates |
 | SMB and NFS | Existing mount verification | Same workflow with `cifs-utils` and `nfs-common` | Same as Debian | Same as Debian |
 | Hyprland | Existing ML4W workflow | Native packages if available | Native packages if available | Native packages if available |

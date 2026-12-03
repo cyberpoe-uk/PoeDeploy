@@ -636,7 +636,7 @@ detect_bootloader
 ''', POE_BACKEND=backend)
                 self.assertIn("Bootloader: GRUB", output)
 
-    def test_apt_bootstrap_uses_archive_and_no_package_install(self):
+    def test_apt_bootstrap_uses_tagged_archive_and_no_package_install(self):
         with tempfile.TemporaryDirectory() as tmp:
             output = self.shell(r'''
 source ./poedeploy-latest
@@ -644,18 +644,23 @@ apt-get() { exit 94; }
 apt-cache() { exit 95; }
 dpkg-query() { exit 96; }
 curl() {
-    [[ " $* " == *" /"* && "$*" == *'/refs/heads/main'* ]] || return 91
-    printf '%s\n' 'archive downloaded'
+    case "$*" in
+        *'https://github.com/cyberpoe-uk/PoeDeploy/releases/latest')
+            printf '%s' 'https://github.com/cyberpoe-uk/PoeDeploy/releases/tag/v1.8.6' ;;
+        *'/refs/tags/v1.8.6 '*) printf '%s\n' 'tagged archive downloaded' ;;
+        *) return 91 ;;
+    esac
 }
 tar() {
+    printf '%s\n' v1.8.6 > "$TEMP_DIR/source/VERSION"
     printf '%s\n' 'printf "launched %s\\n" "$*"' > "$TEMP_DIR/source/poedeploy.sh"
 }
 sudo() { exit 92; }
 git() { exit 93; }
 trap cleanup EXIT
-launch_apt_preview --plan
+launch_apt_release --plan
 ''', TMPDIR=tmp)
-        self.assertIn("archive downloaded", output)
+        self.assertIn("tagged archive downloaded", output)
         self.assertIn("launched --plan", output)
 
 
